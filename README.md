@@ -27,7 +27,7 @@ Sistema web completo para agendamento de serviços automotivos, conectando clien
 - Notificações em tempo real
 - Comprovante/recibo para impressão
 - Gerenciamento de veículos (placa antiga e Mercosul)
-- Tema claro/escuro/sistema
+- Tema claro
 
 ### Oficina
 - Agenda semanal visual com detalhes ao clicar
@@ -151,11 +151,11 @@ techmotors/
 │   └── tsconfig.json
 ├── frontend/
 │   ├── index.html               SPA (Single Page Application)
-│   ├── css/style.css            Design system + tema escuro
+│   ├── css/style.css            Design system
 │   ├── uploads/                 Fotos de perfil
 │   └── js/
 │       ├── api.js               HTTP helper + utilitários
-│       ├── app.js               Router + navbar + tema
+│       ├── app.js               Router + navbar
 │       ├── pages-auth.js        Login, cadastro, perfil, recuperação
 │       ├── pages-cliente.js     Todas as telas do cliente
 │       ├── pages-oficina.js     Todas as telas da oficina

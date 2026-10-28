@@ -75,7 +75,7 @@ Abaixo estão listadas todas as telas do sistema com instruções de como acess�
 | Funcionalidade | Como demonstrar |
 |----------------|-----------------|
 | Tema Escuro | Dropdown do perfil → botão lua 🌙 |
-| Tema Claro | Dropdown do perfil → botão sol ☀️ |
+| Tema | O sistema utiliza somente o tema claro |
 | Responsividade | Reduzir janela do navegador ou F12 → dispositivo móvel |
 | Geolocalização | Permitir localização quando solicitado na home |
 | Impressão de recibo | Tela de comprovante → botão "Imprimir" |
@@ -85,6 +85,6 @@ Abaixo estão listadas todas as telas do sistema com instruções de como acess�
 ## Dica para Screenshots
 
 1. Abra o DevTools (F12) → aba "Device" → escolha "iPhone 12 Pro" para mobile
-2. Para tema escuro, ative antes de tirar os prints
+2. O sistema utiliza o tema claro nas telas
 3. Use a extensão "Full Page Screenshot" do Chrome para páginas longas
 4. Recomendado: 2-3 screenshots de cada perfil mostrando funcionalidades-chave

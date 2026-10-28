@@ -841,7 +841,9 @@ async function excluirVeiculo(id) {
     await api(`/cliente/veiculos/${id}`, { method: 'DELETE' });
     showToast('Veículo removido.', 'success');
     await renderClienteVeiculos(document.getElementById('app-content'));
-  } catch (err) { showToast(err.error || 'Erro', 'error'); }
+  } catch (err) {
+    showToast(err.error || 'Não foi possível remover o veículo.', err.status === 409 ? 'warning' : 'error');
+  }
 }
 
 // ─── AVALIAR ────────────────────────────────────────
