@@ -6,6 +6,14 @@ import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
 const router = Router();
 router.use(autenticar, exigirTipo('cliente'));
 
+function normalizarBusca(value: unknown): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
 function validarDadosVeiculo(body: any) {
   const { placa, marca, modelo } = body;
   if (
@@ -93,33 +101,19 @@ router.get('/home', (req: AuthRequest, res: Response) => {
 // GET /api/cliente/busca
 router.get('/busca', (req: AuthRequest, res: Response) => {
   try {
-    const { q, categoria, cidade } = req.query;
+    const q = normalizarBusca(req.query.q);
+    const categoria = normalizarBusca(req.query.categoria);
+    const cidade = normalizarBusca(req.query.cidade);
     const lat = parseFloat(req.query.lat as string);
     const lng = parseFloat(req.query.lng as string);
 
-    let sql = `SELECT DISTINCT o.*, u.nome, u.telefone FROM oficinas o
+    let sql = `SELECT DISTINCT o.*, u.nome, u.telefone, cs.nome AS servico_nome,
+               cs.categoria AS servico_categoria FROM oficinas o
                JOIN usuarios u ON u.id=o.usuario_id
                LEFT JOIN oficina_servicos os ON os.oficina_id=o.usuario_id AND os.ativo=1
                LEFT JOIN catalogo_servicos cs ON cs.id=os.servico_id AND cs.ativo=1
                WHERE o.status_aprovacao='aprovada' AND u.status='ativo'`;
     const params: any[] = [];
-    if (q) {
-      sql += ' AND (o.nome_fantasia LIKE ? OR cs.nome LIKE ?)';
-      params.push(`%${q}%`, `%${q}%`);
-    }
-    if (categoria) {
-      if (categoria === 'Scanner / Diagnóstico') {
-        sql += " AND cs.categoria IN ('Scanner / Diagnóstico', 'Diagnóstico')";
-      } else {
-        sql += ' AND cs.categoria=?';
-        params.push(categoria);
-      }
-    }
-    if (cidade) {
-      sql += ' AND o.cidade LIKE ?';
-      params.push(`%${cidade}%`);
-    }
-
     if (!isNaN(lat) && !isNaN(lng)) {
       sql = sql.replace(
         'SELECT DISTINCT o.*, u.nome, u.telefone',
@@ -130,7 +124,26 @@ router.get('/busca', (req: AuthRequest, res: Response) => {
       sql += ' ORDER BY o.nota_media DESC';
     }
 
-    const oficinas = db.prepare(sql).all(...params) as any[];
+    const oficinasFiltradas = db
+      .prepare(sql)
+      .all(...params)
+      .filter((oficina: any) => {
+        const nomeOficina = normalizarBusca(oficina.nome_fantasia);
+        const nomeServico = normalizarBusca(oficina.servico_nome);
+        const categoriaServico = normalizarBusca(oficina.servico_categoria);
+        const cidadeOficina = normalizarBusca(oficina.cidade);
+
+        const categoriaCompatível =
+          categoria === 'scanner / diagnostico'
+            ? categoriaServico === 'scanner / diagnostico' || categoriaServico === 'diagnostico'
+            : !categoria || categoriaServico === categoria;
+
+        return (!q || nomeOficina.includes(q) || nomeServico.includes(q)) && categoriaCompatível && (!cidade || cidadeOficina.includes(cidade));
+      }) as any[];
+    const oficinas = oficinasFiltradas.filter(
+      (oficina, index, resultados) =>
+        resultados.findIndex((resultado) => resultado.usuario_id === oficina.usuario_id) === index
+    );
 
     // Adicionar serviços de cada oficina
     const stmtServicos = db.prepare(
@@ -456,10 +469,36 @@ router.put('/veiculos/:id', (req: AuthRequest, res: Response) => {
 // DELETE /api/cliente/veiculos/:id
 router.delete('/veiculos/:id', (req: AuthRequest, res: Response) => {
   try {
-    db.prepare('DELETE FROM veiculos WHERE id=? AND cliente_id=?').run(parseInt(req.params.id), req.user!.id);
+    const veiculoId = parseInt(req.params.id);
+    if (isNaN(veiculoId)) {
+      res.status(400).json({ error: 'Veículo inválido.' });
+      return;
+    }
+
+    const veiculo = db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(veiculoId, req.user!.id);
+    if (!veiculo) {
+      res.status(404).json({ error: 'Veículo não encontrado.' });
+      return;
+    }
+
+    const agendamento = db
+      .prepare("SELECT id FROM agendamentos WHERE veiculo_id=? AND status <> 'cancelado' LIMIT 1")
+      .get(veiculoId);
+    if (agendamento) {
+      res.status(409).json({
+        error: 'Este veículo possui agendamento ativo e não pode ser excluído. Cancele o agendamento primeiro.',
+      });
+      return;
+    }
+
+    db.prepare('DELETE FROM avaliacoes WHERE agendamento_id IN (SELECT id FROM agendamentos WHERE veiculo_id=?)').run(
+      veiculoId
+    );
+    db.prepare('DELETE FROM agendamentos WHERE veiculo_id=?').run(veiculoId);
+    db.prepare('DELETE FROM veiculos WHERE id=? AND cliente_id=?').run(veiculoId, req.user!.id);
     res.json({ message: 'Veículo removido.' });
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Não foi possível remover o veículo.' });
   }
 });
 

@@ -33,7 +33,7 @@
 │  │  • UC13 - Consultar histórico de serviços                      │     │
 │  │  • UC14 - Gerar comprovante/recibo                              │     │
 │  │  • UC15 - Receber notificações                                  │     │
-│  │  • UC18 - Alternar tema (claro/escuro/sistema)                  │     │
+│  │  • UC18 - Utilizar tema claro                                  │     │
 │  │  • UC19 - Ver localização da oficina no mapa                    │     │
 │  │  • UC20 - Ver todas as avaliações de uma oficina                │     │
 │  └─────────────────────────────────────────────────────────────────┘     │

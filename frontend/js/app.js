@@ -60,17 +60,6 @@ function renderNavbar() {
         <ul class="dropdown-menu dropdown-menu-end">
           ${user.tipo !== 'oficina' || oficinaStatusAprovacao === 'aprovada' ? '<li><a class="dropdown-item" href="#perfil"><i class="bi bi-person-gear"></i> Meu Perfil</a></li>' : ''}
           ${user.tipo !== 'oficina' || oficinaStatusAprovacao === 'aprovada' ? '<li><hr class="dropdown-divider"></li>' : ''}
-          <li class="px-3 py-2">
-            <div class="small text-muted mb-1 fw-medium">Tema</div>
-            <div class="btn-group btn-group-sm w-100" role="group">
-              <input type="radio" class="btn-check" name="theme-opt" id="theme-light" value="light">
-              <label class="btn btn-outline-secondary" for="theme-light"><i class="bi bi-sun"></i></label>
-              <input type="radio" class="btn-check" name="theme-opt" id="theme-system" value="system">
-              <label class="btn btn-outline-secondary" for="theme-system"><i class="bi bi-circle-half"></i></label>
-              <input type="radio" class="btn-check" name="theme-opt" id="theme-dark" value="dark">
-              <label class="btn btn-outline-secondary" for="theme-dark"><i class="bi bi-moon-stars"></i></label>
-            </div>
-          </li>
           <li><hr class="dropdown-divider"></li>
           <li><a class="dropdown-item" href="#" onclick="logout()"><i class="bi bi-box-arrow-right"></i> Sair</a></li>
         </ul>
@@ -79,11 +68,7 @@ function renderNavbar() {
     authArea = `
       <li class="nav-item"><a class="nav-link" href="#login">Entrar</a></li>
       <li class="nav-item"><a class="nav-link btn btn-tm-accent text-white px-3 ms-2" href="#cadastro">Cadastrar</a></li>
-      <li class="nav-item ms-2">
-        <button class="nav-link" id="btn-theme-toggle" title="Alternar tema">
-          <i class="bi bi-circle-half"></i>
-        </button>
-      </li>`;
+`;
   }
 
   nav.innerHTML = `
@@ -99,38 +84,6 @@ function renderNavbar() {
     } else {
       link.classList.remove('active');
     }
-  });
-
-  // Theme toggle (radio buttons for logged users)
-  const currentTheme = localStorage.getItem('tm_theme') || 'system';
-  const themeRadio = document.getElementById(`theme-${currentTheme}`);
-  if (themeRadio) themeRadio.checked = true;
-  document.querySelectorAll('input[name="theme-opt"]').forEach(radio => {
-    radio.addEventListener('change', function() {
-      const theme = this.value;
-      localStorage.setItem('tm_theme', theme);
-      let apply = theme;
-      if (apply === 'system') {
-        apply = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      }
-      document.documentElement.setAttribute('data-theme', apply);
-    });
-  });
-
-  // Theme toggle (simple button for non-logged users)
-  document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
-    const themes = ['light', 'system', 'dark'];
-    const icons = ['bi-sun', 'bi-circle-half', 'bi-moon-stars'];
-    let cur = localStorage.getItem('tm_theme') || 'system';
-    let idx = (themes.indexOf(cur) + 1) % themes.length;
-    localStorage.setItem('tm_theme', themes[idx]);
-    let apply = themes[idx];
-    if (apply === 'system') {
-      apply = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    }
-    document.documentElement.setAttribute('data-theme', apply);
-    const btn = document.getElementById('btn-theme-toggle');
-    btn.querySelector('i').className = 'bi ' + icons[idx];
   });
 
   // Check notification badge
