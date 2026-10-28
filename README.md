@@ -59,16 +59,26 @@ Sistema web completo para agendamento de serviços automotivos, conectando clien
 ## Como Rodar
 
 ### Pré-requisitos
-- Node.js 18+
+- Node.js 22.5+ (o projeto usa `node:sqlite`)
 - Git
 
 ### Instalação
 
 ```bash
-git clone <https://github.com/Eduardosnt/techmotors.git>
+git clone https://github.com/Eduardosnt/techmotors.git
 cd techmotors/backend
 npm install
 ```
+
+No PowerShell do Windows, o comando equivalente para clonar é o mesmo.
+Para confirmar as versões instaladas:
+
+```powershell
+node --version
+npm --version
+```
+
+O Node deve ser `22.5.0` ou superior.
 
 ### Configuração (obrigatória)
 
@@ -76,6 +86,12 @@ Copie `.env.example` para `.env` e preencha os valores:
 
 ```bash
 cp .env.example .env
+```
+
+No PowerShell, use:
+
+```powershell
+Copy-Item .env.example .env
 ```
 
 O `JWT_SECRET` é **obrigatório** — o servidor não inicia sem ele.
@@ -86,6 +102,8 @@ O `JWT_SECRET` é **obrigatório** — o servidor não inicia sem ele.
 cd backend
 npm run dev
 ```
+
+No Windows, se você já estiver na pasta `backend`, execute apenas `npm run dev`.
 
 ### Build + produção
 
@@ -115,8 +133,10 @@ O Lefthook roda automaticamente no `pre-commit`:
 
 Para instalar os hooks após clonar:
 ```bash
-npx lefthook install
+npx --prefix backend lefthook install
 ```
+
+Execute o comando na raiz do repositório (`techmotors`).
 
 ## Contas de Teste
 
