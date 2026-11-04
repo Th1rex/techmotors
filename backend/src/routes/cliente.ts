@@ -138,7 +138,11 @@ router.get('/busca', (req: AuthRequest, res: Response) => {
             ? categoriaServico === 'scanner / diagnostico' || categoriaServico === 'diagnostico'
             : !categoria || categoriaServico === categoria;
 
-        return (!q || nomeOficina.includes(q) || nomeServico.includes(q)) && categoriaCompatível && (!cidade || cidadeOficina.includes(cidade));
+        return (
+          (!q || nomeOficina.includes(q) || nomeServico.includes(q)) &&
+          categoriaCompatível &&
+          (!cidade || cidadeOficina.includes(cidade))
+        );
       }) as any[];
     const oficinas = oficinasFiltradas.filter(
       (oficina, index, resultados) =>
@@ -552,7 +556,7 @@ function gerarHorariosDisponiveis(oficina_id: number, data: string, duracao: num
     .all(oficina_id, data, data) as any[];
   const ocupados = db
     .prepare(
-      `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado')`
+      `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
     )
     .all(oficina_id, data) as any[];
 

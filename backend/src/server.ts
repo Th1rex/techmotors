@@ -142,6 +142,9 @@ app.use('/api/admin', adminRoutes);
 app.get('*', (req, res) => {
   if (!req.path.startsWith('/api')) {
     res.sendFile(path.join(__dirname, '../../frontend/index.html'));
+  } else {
+    // Sem isso, rotas /api inexistentes ficavam sem resposta e a tela travava em "Carregando..."
+    res.status(404).json({ error: 'Rota não encontrada' });
   }
 });
 

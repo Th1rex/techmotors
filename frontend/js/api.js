@@ -55,6 +55,25 @@ async function api(endpoint, options = {}) {
   return data;
 }
 
+// Envio de arquivos (multipart): o navegador define o Content-Type com o boundary.
+async function apiUpload(endpoint, formData) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE}${endpoint}`, { method: 'POST', headers, body: formData });
+  if (res.status === 401) {
+    clearAuth();
+    navegarPara('login');
+    throw new Error('Sessão expirada');
+  }
+  const data = await res.json();
+  if (!res.ok) {
+    throw { status: res.status, ...data };
+  }
+  return data;
+}
+
 async function baixarCsv(endpoint, filename) {
   const headers = {};
   const token = getToken();
@@ -96,7 +115,7 @@ function fmtMoney(v) {
 
 function fmtStatus(s) {
   const m = {
-    'solicitado': 'Solicitado', 'confirmado': 'Confirmado', 'concluido': 'Concluído',
+    'solicitado': 'Solicitado', 'confirmado': 'Confirmado', 'em_andamento': 'Em andamento', 'concluido': 'Concluído',
     'cancelado': 'Cancelado', 'recusado': 'Recusado',
     'pendente': 'Pendente', 'aprovada': 'Aprovada', 'rejeitada': 'Rejeitada',
     'ativo': 'Ativo', 'inativo': 'Inativo', 'bloqueado': 'Bloqueado', 'pendente_aprovacao': 'Aguardando Aprovação'
@@ -106,7 +125,7 @@ function fmtStatus(s) {
 
 function badgeStatus(s) {
   const c = {
-    'solicitado': 'warning', 'confirmado': 'primary', 'concluido': 'success',
+    'solicitado': 'warning', 'confirmado': 'primary', 'em_andamento': 'tm-info', 'concluido': 'success',
     'cancelado': 'secondary', 'recusado': 'danger',
     'pendente': 'warning', 'aprovada': 'success', 'rejeitada': 'danger',
     'pendente_aprovacao': 'warning', 'ativo': 'success', 'bloqueado': 'danger', 'inativo': 'secondary'
@@ -126,6 +145,11 @@ function escapeHtml(s) {
   const div = document.createElement('div');
   div.textContent = s;
   return div.innerHTML;
+}
+
+// Para textos dentro de atributos HTML: escapeHtml não escapa aspas.
+function escapeAttr(s) {
+  return escapeHtml(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function showToast(msg, type = 'info') {

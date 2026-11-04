@@ -56,9 +56,17 @@
 |--------|------|-----------|
 | GET | `/oficina/status` | Status de aprovação |
 | GET | `/oficina/agenda?inicio=` | Agenda semanal |
-| GET | `/oficina/agendamento/:id` | Detalhes de um agendamento |
-| GET | `/oficina/solicitacoes?status=` | Listar agendamentos por status |
-| POST | `/oficina/solicitacoes/:id/acao` | Confirmar/recusar/concluir/cancelar |
+| GET | `/oficina/quadro` | Quadro de solicitações: agendamentos agrupados em demanda, confirmados, em andamento e concluídos |
+| GET | `/oficina/solicitacoes?status=` | Listar agendamentos por status (usado para recusadas/canceladas) |
+| POST | `/oficina/solicitacoes/:id/acao` | Ações do fluxo: `confirmar`, `recusar`, `iniciar`, `concluir`, `cancelar` |
+| GET | `/oficina/agendamento/:id` | Detalhes do agendamento + registro do atendimento (fotos, itens e totais) |
+| PUT | `/oficina/agendamento/:id/registro` | Salvar defeito reclamado e descrição dos serviços |
+| POST | `/oficina/agendamento/:id/fotos` | Enviar foto do veículo (multipart, campo `foto`) |
+| DELETE | `/oficina/agendamento/:id/fotos/:fotoId` | Remover foto |
+| POST | `/oficina/agendamento/:id/itens` | Lançar peça instalada/retirada, produto ou mão de obra |
+| PUT | `/oficina/agendamento/:id/itens/:itemId` | Editar item |
+| DELETE | `/oficina/agendamento/:id/itens/:itemId` | Remover item |
+| GET | `/oficina/agendamento/:id/os` | Dados da ordem de serviço (somente atendimentos concluídos) |
 | GET | `/oficina/disponibilidade` | Listar regras de disponibilidade |
 | POST | `/oficina/disponibilidade` | Salvar disponibilidade |
 | GET | `/oficina/bloqueios` | Listar bloqueios |
@@ -77,6 +85,29 @@
 | POST | `/oficina/notificacoes/ler` | Marcar como lidas |
 
 Enquanto a oficina estiver pendente ou rejeitada, somente `GET /oficina/status` fica disponível. As demais rotas exigem aprovação administrativa.
+
+### Fluxo de atendimento
+
+Cada ação só é aceita a partir de determinadas etapas; fora delas a API responde `409`:
+
+| Ação | De | Para | Efeito |
+|------|----|------|--------|
+| `confirmar` | solicitado | confirmado | Cliente notificado |
+| `recusar` | solicitado | recusado | Grava o motivo; cliente notificado |
+| `iniciar` | confirmado | em_andamento | Gera o número da OS, preenche o defeito reclamado e a mão de obra com o serviço agendado; cliente notificado |
+| `concluir` | em_andamento | concluido | Trava o registro e libera a OS; cliente notificado |
+| `cancelar` | confirmado, em_andamento | cancelado | Grava o motivo; cliente notificado |
+
+O registro (`/registro`, `/fotos`, `/itens`) só pode ser alterado com o agendamento `em_andamento`. Tipos de item: `peca_instalada`, `peca_retirada`, `produto`, `mao_de_obra`; unidades: `un`, `L`, `ml`, `kg`, `g`, `m`, `par`, `jogo`, `kit`, `h`. Peça retirada não tem valor e não entra nos totais. Na OS, o CPF do cliente vem mascarado (ex.: `***.982.247-**`).
+
+Exemplo de item:
+
+```http
+POST /api/oficina/agendamento/12/itens
+Content-Type: application/json
+
+{ "tipo": "produto", "codigo": "5W30", "descricao": "Óleo do motor 5W30", "quantidade": 3, "unidade": "L", "valor_unitario": 58.5 }
+```
 
 ---
 
@@ -105,7 +136,7 @@ Enquanto a oficina estiver pendente ou rejeitada, somente `GET /oficina/status` 
 | 401 | Não autenticado (token ausente/expirado) |
 | 403 | Acesso negado (tipo de usuário sem permissão) |
 | 404 | Recurso não encontrado |
-| 409 | Conflito (ex: horário já ocupado) |
+| 409 | Conflito (ex: horário já ocupado, ação fora da etapa do atendimento) |
 | 500 | Erro interno do servidor |
 
 ---

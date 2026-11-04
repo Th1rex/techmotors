@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { cnpjValido, cpfValido, formatarCpf, formatarCnpj, normalizarCpf, normalizarCnpj } from './documentos';
+import {
+  cnpjValido,
+  cpfValido,
+  formatarCpf,
+  formatarCnpj,
+  mascararCpf,
+  normalizarCpf,
+  normalizarCnpj,
+} from './documentos';
 
 describe('validação de CPF', () => {
   it('aceita CPF válido com e sem máscara', () => {
@@ -36,5 +44,11 @@ describe('formatação de documentos', () => {
     expect(formatarCnpj('12abc34501de35')).toBe('12.ABC.345/01DE-35');
     expect(normalizarCpf('52998224725')).toBe('529.982.247-25');
     expect(normalizarCnpj('12abc34501de35')).toBe('12.ABC.345/01DE-35');
+  });
+
+  it('mascara o CPF deixando visíveis apenas os dígitos centrais', () => {
+    expect(mascararCpf('529.982.247-25')).toBe('***.982.247-**');
+    expect(mascararCpf('52998224725')).toBe('***.982.247-**');
+    expect(mascararCpf('123')).toBe('');
   });
 });

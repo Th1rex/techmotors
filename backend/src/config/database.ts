@@ -196,25 +196,32 @@ export function initDatabase() {
       FOREIGN KEY (oficina_id) REFERENCES oficinas(usuario_id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS agendamentos (
+    ${sqlTabelaAgendamentos('agendamentos')}
+
+    -- Registro do atendimento feito pela oficina (fotos, peças, produtos e mão de obra)
+    CREATE TABLE IF NOT EXISTS agendamento_fotos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      cliente_id INTEGER NOT NULL,
-      oficina_id INTEGER NOT NULL,
-      veiculo_id INTEGER NOT NULL,
-      servico_id INTEGER NOT NULL,
-      data_hora TEXT NOT NULL,
-      duracao_minutos INTEGER DEFAULT 60,
-      status TEXT DEFAULT 'solicitado' CHECK(status IN ('solicitado','confirmado','concluido','cancelado','recusado')),
-      motivo_cancelamento TEXT,
-      valor_estimado REAL,
+      agendamento_id INTEGER NOT NULL,
+      url TEXT NOT NULL,
       criado_em TEXT DEFAULT (datetime('now','localtime')),
-      atualizado_em TEXT DEFAULT (datetime('now','localtime')),
-      FOREIGN KEY (cliente_id) REFERENCES clientes(usuario_id),
-      FOREIGN KEY (oficina_id) REFERENCES oficinas(usuario_id),
-      FOREIGN KEY (veiculo_id) REFERENCES veiculos(id),
-      FOREIGN KEY (servico_id) REFERENCES catalogo_servicos(id),
-      UNIQUE(oficina_id, data_hora)
+      FOREIGN KEY (agendamento_id) REFERENCES agendamentos(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS agendamento_itens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      agendamento_id INTEGER NOT NULL,
+      tipo TEXT NOT NULL CHECK(tipo IN ('peca_instalada','peca_retirada','produto','mao_de_obra')),
+      codigo TEXT,
+      descricao TEXT NOT NULL,
+      quantidade REAL NOT NULL DEFAULT 1,
+      unidade TEXT NOT NULL DEFAULT 'un',
+      valor_unitario REAL,
+      criado_em TEXT DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (agendamento_id) REFERENCES agendamentos(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_agendamento_fotos_agendamento ON agendamento_fotos(agendamento_id);
+    CREATE INDEX IF NOT EXISTS idx_agendamento_itens_agendamento ON agendamento_itens(agendamento_id);
 
     CREATE TABLE IF NOT EXISTS avaliacoes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -260,6 +267,87 @@ export function initDatabase() {
   }
 
   migrateServicesToWorkshops();
+  migrateAppointmentWorkflow();
+}
+
+// Isolado porque a migração do fluxo de atendimento recria a tabela:
+// o SQLite não permite alterar a CHECK constraint de uma coluna existente.
+function sqlTabelaAgendamentos(nomeTabela: string): string {
+  return `
+    CREATE TABLE IF NOT EXISTS ${nomeTabela} (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cliente_id INTEGER NOT NULL,
+      oficina_id INTEGER NOT NULL,
+      veiculo_id INTEGER NOT NULL,
+      servico_id INTEGER NOT NULL,
+      data_hora TEXT NOT NULL,
+      duracao_minutos INTEGER DEFAULT 60,
+      status TEXT DEFAULT 'solicitado' CHECK(status IN ('solicitado','confirmado','em_andamento','concluido','cancelado','recusado')),
+      motivo_cancelamento TEXT,
+      valor_estimado REAL,
+      numero_os INTEGER,
+      defeito_reclamado TEXT,
+      descricao_servicos TEXT,
+      iniciado_em TEXT,
+      concluido_em TEXT,
+      criado_em TEXT DEFAULT (datetime('now','localtime')),
+      atualizado_em TEXT DEFAULT (datetime('now','localtime')),
+      FOREIGN KEY (cliente_id) REFERENCES clientes(usuario_id),
+      FOREIGN KEY (oficina_id) REFERENCES oficinas(usuario_id),
+      FOREIGN KEY (veiculo_id) REFERENCES veiculos(id),
+      FOREIGN KEY (servico_id) REFERENCES catalogo_servicos(id),
+      UNIQUE(oficina_id, data_hora)
+    );`;
+}
+
+function migrateAppointmentWorkflow() {
+  const migrationName = 'fluxo_atendimento_os';
+  if (!db.prepare('SELECT nome FROM migracoes WHERE nome=?').get(migrationName)) {
+    const current = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='agendamentos'").get() as {
+      sql: string;
+    };
+    const needsRebuild = !current.sql.includes("'em_andamento'");
+
+    // Procedimento recomendado pelo SQLite para alterar uma tabela: criar a nova,
+    // copiar, apagar a antiga e renomear. Com foreign_keys ligado o DROP faria um
+    // DELETE implícito nas tabelas filhas (avaliações), e o PRAGMA não tem efeito
+    // dentro de transação, por isso é desligado antes.
+    db.pragma('foreign_keys = OFF');
+    try {
+      const transaction = db.transaction(() => {
+        if (needsRebuild) {
+          const columns =
+            'id, cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, motivo_cancelamento, valor_estimado, criado_em, atualizado_em';
+          const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='agendamentos'").get() as
+            | { seq: number }
+            | undefined;
+
+          db.exec('DROP TABLE IF EXISTS agendamentos_nova');
+          db.exec(sqlTabelaAgendamentos('agendamentos_nova'));
+          db.exec(`INSERT INTO agendamentos_nova (${columns}) SELECT ${columns} FROM agendamentos`);
+          db.exec('DROP TABLE agendamentos');
+          db.exec('ALTER TABLE agendamentos_nova RENAME TO agendamentos');
+          // Mantém o AUTOINCREMENT de onde parou, sem reaproveitar ids já usados.
+          if (sequence) {
+            db.prepare("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='agendamentos'").run(sequence.seq);
+          }
+
+          for (const table of ['agendamentos', 'avaliacoes', 'agendamento_fotos', 'agendamento_itens']) {
+            if (db.prepare(`PRAGMA foreign_key_check(${table})`).all().length) {
+              throw new Error(`Migração ${migrationName}: chave estrangeira inválida em ${table}.`);
+            }
+          }
+        }
+        db.prepare('INSERT INTO migracoes (nome) VALUES (?)').run(migrationName);
+      });
+      transaction();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+  }
+
+  // Número da OS sequencial por oficina (NULL enquanto o atendimento não começa).
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_numero_os ON agendamentos(oficina_id, numero_os)');
 }
 
 function migrateServicesToWorkshops() {

@@ -34,95 +34,6 @@ async function renderOficinaAguardando(el) {
   });
 }
 
-async function verDetalheAgendamento(id) {
-  const modal = new bootstrap.Modal(document.getElementById('modal-detalhe-agenda'));
-  modal.show();
-  const body = document.getElementById('modal-detalhe-agenda-body');
-  body.innerHTML = '<div class="loading">Carregando...</div>';
-
-  try {
-    const data = await api(`/oficina/agendamento/${id}`);
-    const a = data.agendamento;
-    const dataFmt = new Date(a.data_hora).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const horaFmt = new Date(a.data_hora).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-
-    body.innerHTML = `
-      <div class="mb-3 d-flex justify-content-between align-items-center">
-        <span class="small text-muted">#${String(a.id).padStart(5, '0')}</span>
-        ${badgeStatus(a.status)}
-      </div>
-
-      <div class="rounded-3 p-3 mb-3" style="background:var(--tm-gray-50)">
-        <h6 class="fw-bold small mb-2"><i class="bi bi-person"></i> Cliente</h6>
-        <div class="fw-semibold">${escapeHtml(a.cliente_nome)}</div>
-        ${a.cliente_telefone ? `<div class="small text-muted"><i class="bi bi-telephone"></i> ${escapeHtml(a.cliente_telefone)}</div>` : ''}
-        <div class="small text-muted"><i class="bi bi-envelope"></i> ${escapeHtml(a.cliente_email)}</div>
-      </div>
-
-      <div class="rounded-3 p-3 mb-3" style="background:var(--tm-gray-50)">
-        <h6 class="fw-bold small mb-2"><i class="bi bi-tools"></i> Serviço</h6>
-        <div class="fw-semibold">${escapeHtml(a.servico)}</div>
-        <div class="small text-muted">${escapeHtml(a.categoria)} · ~${a.duracao_minutos} min</div>
-        <div class="fw-bold mt-1">${fmtMoney(a.valor_estimado)}</div>
-      </div>
-
-      <div class="rounded-3 p-3 mb-3" style="background:var(--tm-gray-50)">
-        <h6 class="fw-bold small mb-2"><i class="bi bi-car-front"></i> Veículo</h6>
-        <div class="fw-semibold">${escapeHtml(a.marca)} ${escapeHtml(a.modelo)} ${a.ano || ''}</div>
-        <div class="placa-badge mt-1">${escapeHtml(a.placa)}</div>
-      </div>
-
-      <div class="row g-3 mb-3">
-        <div class="col-6">
-          <div class="small text-muted">Data</div>
-          <div class="fw-semibold">${dataFmt}</div>
-        </div>
-        <div class="col-6">
-          <div class="small text-muted">Horário</div>
-          <div class="fw-semibold">${horaFmt}</div>
-        </div>
-      </div>
-
-      ${a.status === 'solicitado' ? `
-      <div class="d-flex gap-2 mt-3 pt-3" style="border-top:1px solid var(--tm-gray-200)">
-        <button class="btn btn-tm-primary flex-grow-1" onclick="acaoAgendamentoModal(${a.id}, 'confirmar')">
-          <i class="bi bi-check-lg"></i> Confirmar
-        </button>
-        <button class="btn btn-outline-danger flex-grow-1" onclick="acaoAgendamentoModal(${a.id}, 'recusar')">
-          <i class="bi bi-x-lg"></i> Recusar
-        </button>
-      </div>` : ''}
-      ${a.status === 'confirmado' ? `
-      <div class="d-flex gap-2 mt-3 pt-3" style="border-top:1px solid var(--tm-gray-200)">
-        <button class="btn btn-success flex-grow-1" onclick="acaoAgendamentoModal(${a.id}, 'concluir')">
-          <i class="bi bi-check-circle"></i> Marcar como concluído
-        </button>
-        <button class="btn btn-outline-danger" onclick="acaoAgendamentoModal(${a.id}, 'cancelar')">
-          <i class="bi bi-x-lg"></i> Cancelar
-        </button>
-      </div>` : ''}
-    `;
-  } catch (err) {
-    body.innerHTML = '<div class="alert alert-danger">Erro ao carregar detalhes.</div>';
-  }
-}
-
-async function acaoAgendamentoModal(id, acao) {
-  let motivo = '';
-  if (acao === 'recusar' || acao === 'cancelar') {
-    motivo = prompt('Motivo (opcional):') || '';
-  }
-  try {
-    await api(`/oficina/solicitacoes/${id}/acao`, { method: 'POST', body: { acao, motivo } });
-    showToast('Status atualizado!', 'success');
-    // Fechar modal e recarregar agenda
-    bootstrap.Modal.getInstance(document.getElementById('modal-detalhe-agenda'))?.hide();
-    await renderOficinaAgenda(document.getElementById('app-content'), getHashParams().params);
-  } catch (err) {
-    showToast(err.error || 'Erro', 'error');
-  }
-}
-
 async function renderOficinaAgenda(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const inicio = params ? params.get('inicio') : null;
@@ -161,7 +72,7 @@ async function renderOficinaAgenda(el, params) {
       tbody += '<td>';
       if (a) {
         tbody += `<div class="agenda-slot agenda-${a.status}" style="cursor:pointer" 
-          onclick="verDetalheAgendamento(${a.id})"
+          onclick="abrirAtendimento(${a.id})"
           title="${escapeHtml(a.cliente_nome)} - ${escapeHtml(a.servico)}">
           <strong>${escapeHtml(a.servico)}</strong><br><small>${escapeHtml(a.cliente_nome)} (${escapeHtml(a.placa)})</small></div>`;
       }
@@ -197,84 +108,803 @@ async function renderOficinaAgenda(el, params) {
         <table class="agenda-tabela"><thead><tr>${thead}</tr></thead><tbody>${tbody}</tbody></table>
       </div>
       <div class="mt-3 small">
-        <span class="badge agenda-confirmado">Confirmado</span>
         <span class="badge agenda-solicitado">Solicitado</span>
-      </div>
-    </div>
-
-    <!-- Modal detalhes agendamento -->
-    <div class="modal fade" id="modal-detalhe-agenda" tabindex="-1">
-      <div class="modal-dialog">
-        <div class="modal-content">
-          <div class="modal-header">
-            <h5 class="modal-title fw-bold"><i class="bi bi-calendar-event"></i> Detalhes do Agendamento</h5>
-            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-          </div>
-          <div class="modal-body" id="modal-detalhe-agenda-body">
-            <div class="loading">Carregando...</div>
-          </div>
-        </div>
+        <span class="badge agenda-confirmado">Confirmado</span>
+        <span class="badge agenda-em_andamento">Em andamento</span>
+        <span class="badge agenda-concluido">Concluído</span>
       </div>
     </div>`;
 }
 
-async function renderOficinaSolicitacoes(el, params) {
-  el.innerHTML = '<div class="loading">Carregando...</div>';
-  const statusFiltro = (params && params.get('status')) || 'solicitado';
-  const data = await api(`/oficina/solicitacoes?status=${statusFiltro}`);
+// ─── FLUXO DE ATENDIMENTO ───────────────────────────
+// Quadro de solicitações (kanban) e registro do serviço feito pela oficina:
+// fotos, relato, peças, produtos e mão de obra. O cliente acompanha só o status.
 
-  const tabs = ['solicitado','confirmado','concluido','recusado','cancelado'];
-  const tabNames = ['Solicitadas','Confirmadas','Concluídas','Recusadas','Canceladas'];
-  let tabsHtml = tabs.map((k, i) =>
-    `<li class="nav-item"><a class="nav-link ${statusFiltro === k ? 'active bg-tm-primary' : ''}" href="#oficina-solicitacoes?status=${k}">${tabNames[i]}</a></li>`
-  ).join('');
+const COLUNAS_QUADRO = [
+  { status: 'solicitado', titulo: 'Demanda', descricao: 'Novas solicitações', icone: 'bi-inbox', vazio: 'Nenhuma solicitação nova.' },
+  { status: 'confirmado', titulo: 'Confirmados', descricao: 'Aguardando o veículo', icone: 'bi-calendar-check', vazio: 'Nenhum veículo aguardado.' },
+  { status: 'em_andamento', titulo: 'Em andamento', descricao: 'Veículo em serviço', icone: 'bi-wrench-adjustable', vazio: 'Nenhum veículo em serviço.' },
+  { status: 'concluido', titulo: 'Concluídos', descricao: 'OS pronta para impressão', icone: 'bi-check2-circle', vazio: 'Nenhum serviço concluído.' }
+];
 
-  let agsHtml = data.agendamentos.length === 0
-    ? '<div class="alert alert-info">Nenhum agendamento nesta categoria.</div>'
-    : data.agendamentos.map(a => {
-      let acoes = '';
-      if (a.status === 'solicitado') {
-        acoes = `<button class="btn btn-sm btn-success" onclick="acaoSolicitacao(${a.id},'confirmar')"><i class="bi bi-check"></i> Confirmar</button>
-          <button class="btn btn-sm btn-outline-danger" onclick="acaoSolicitacao(${a.id},'recusar')"><i class="bi bi-x"></i> Recusar</button>`;
-      } else if (a.status === 'confirmado') {
-        acoes = `<button class="btn btn-sm btn-tm-primary" onclick="acaoSolicitacao(${a.id},'concluir')"><i class="bi bi-check-all"></i> Concluído</button>
-          <button class="btn btn-sm btn-outline-danger" onclick="acaoSolicitacao(${a.id},'cancelar')"><i class="bi bi-x-circle"></i> Cancelar</button>`;
-      }
-      return `<div class="card p-3 mb-3"><div class="row g-2">
-        <div class="col-md-8">
-          <h5 class="mb-1"><i class="bi bi-calendar text-tm-primary"></i> ${fmtData(a.data_hora)}</h5>
-          <div><i class="bi bi-person"></i> <strong>${escapeHtml(a.cliente_nome)}</strong> ${a.cliente_tel ? '<span class="text-muted small">· ' + escapeHtml(a.cliente_tel) + '</span>' : ''}</div>
-          <div><i class="bi bi-car-front"></i> ${escapeHtml(a.marca)} ${escapeHtml(a.modelo)} ${a.ano} — ${escapeHtml(a.placa)}</div>
-          <div><i class="bi bi-tools"></i> ${escapeHtml(a.servico)} · ~${a.duracao_minutos} min · ${fmtMoney(a.valor_estimado)}</div>
-        </div>
-        <div class="col-md-4 d-flex flex-column align-items-md-end gap-2">
-          ${badgeStatus(a.status)}
-          <div class="d-flex flex-wrap gap-1">${acoes}</div>
-        </div>
-      </div></div>`;
-    }).join('');
+const TIPOS_ITEM_ATENDIMENTO = {
+  peca_instalada: { nome: 'Peça instalada', grupo: 'Peças instaladas', icone: 'bi-box-arrow-in-down' },
+  produto: { nome: 'Produto utilizado', grupo: 'Produtos utilizados', icone: 'bi-droplet' },
+  mao_de_obra: { nome: 'Mão de obra', grupo: 'Mão de obra', icone: 'bi-person-gear' },
+  peca_retirada: { nome: 'Peça retirada', grupo: 'Peças retiradas', icone: 'bi-box-arrow-up' }
+};
+const UNIDADES_ITEM_ATENDIMENTO = ['un', 'L', 'ml', 'kg', 'g', 'm', 'par', 'jogo', 'kit', 'h'];
+const SUGESTOES_ITEM_ATENDIMENTO = [
+  'Óleo do motor', 'Filtro de óleo', 'Filtro de ar', 'Filtro de combustível', 'Filtro de cabine',
+  'Pastilha de freio', 'Disco de freio', 'Fluido de freio', 'Vela de ignição', 'Correia dentada',
+  'Aditivo de radiador', 'Palheta do limpador', 'Lâmpada', 'Bateria', 'Pneu', 'Mão de obra mecânica'
+];
 
-  el.innerHTML = `
-    <h3 class="mb-3"><i class="bi bi-inbox text-tm-primary"></i> Solicitações de Agendamento</h3>
-    <ul class="nav nav-pills mb-3">${tabsHtml}</ul>
-    ${agsHtml}`;
+const ACOES_ATENDIMENTO = {
+  confirmar: { pergunta: 'Aceitar esta solicitação? O cliente será avisado.', sucesso: 'Solicitação aceita.' },
+  recusar: { sucesso: 'Solicitação recusada.' },
+  iniciar: {
+    pergunta: 'Iniciar o atendimento? Faça isso quando o veículo chegar: a OS é aberta e o cliente é avisado.',
+    sucesso: 'Atendimento iniciado. Registre as fotos e o relato do cliente.'
+  },
+  concluir: {
+    pergunta: 'Concluir o serviço? Depois disso o registro não pode mais ser alterado e a OS fica liberada para impressão.',
+    sucesso: 'Serviço concluído. A OS já pode ser impressa.'
+  },
+  cancelar: { sucesso: 'Agendamento cancelado.' }
+};
+
+let atendimentoAberto = null;      // resposta de /oficina/agendamento/:id exibida no modal
+let atendimentoAlterado = false;   // fotos/itens mudaram: recarrega a tela ao fechar o modal
+let registroTextoAlterado = false; // relato digitado e ainda não salvo
+
+function fmtNumeroOS(numero) {
+  return String(numero).padStart(5, '0');
 }
 
-async function acaoSolicitacao(id, acao) {
+function fmtValorOS(valor) {
+  if (valor === null || valor === undefined) return '—';
+  return Number(valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function fmtQuantidade(qtd) {
+  return Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+}
+
+async function renderOficinaSolicitacoes(el, params) {
+  el.innerHTML = '<div class="loading">Carregando...</div>';
+  const arquivo = ['recusado', 'cancelado'].includes(params && params.get('status')) ? params.get('status') : null;
+  const [data, arquivados] = await Promise.all([
+    api('/oficina/quadro'),
+    arquivo ? api(`/oficina/solicitacoes?status=${arquivo}`) : null
+  ]);
+
+  const colunasHtml = COLUNAS_QUADRO.map(coluna => {
+    const lista = data.colunas[coluna.status];
+    const total = data.totais[coluna.status] || 0;
+    const cards = lista.length ? lista.map(cardQuadroAtendimento).join('') : `<div class="kanban-vazio">${coluna.vazio}</div>`;
+    const mais = total > lista.length
+      ? `<a href="#oficina-metricas" class="kanban-mais">Mostrando os ${lista.length} mais recentes · ver histórico</a>`
+      : '';
+    return `
+      <section class="kanban-coluna" data-status="${coluna.status}" aria-labelledby="kanban-${coluna.status}">
+        <header class="kanban-coluna-header">
+          <div>
+            <h2 class="kanban-coluna-titulo" id="kanban-${coluna.status}"><i class="bi ${coluna.icone}"></i> ${coluna.titulo}</h2>
+            <div class="kanban-coluna-descricao">${coluna.descricao}</div>
+          </div>
+          <span class="kanban-contador" title="${total} agendamento(s)">${total}</span>
+        </header>
+        <div class="kanban-lista">${cards}${mais}</div>
+      </section>`;
+  }).join('');
+
+  const botaoArquivo = (status, rotulo) => {
+    const ativo = arquivo === status;
+    return `<a class="btn btn-sm ${ativo ? 'btn-secondary' : 'btn-outline-secondary'}" href="#oficina-solicitacoes${ativo ? '' : '?status=' + status}"${ativo ? ' aria-current="true"' : ''}>${rotulo} (${data.totais[status] || 0})</a>`;
+  };
+  const arquivoHtml = !arquivados ? '' : arquivados.agendamentos.length
+    ? `<div class="kanban-arquivo-lista">${arquivados.agendamentos.map(cardQuadroAtendimento).join('')}</div>`
+    : '<p class="small text-muted mt-3 mb-0">Nenhum agendamento nesta categoria.</p>';
+
+  el.innerHTML = `
+    <div id="tela-atendimentos">
+      <h3 class="mb-1"><i class="bi bi-kanban text-tm-primary"></i> Solicitações</h3>
+      <p class="text-muted small mb-3">Acompanhe cada agendamento da demanda à ordem de serviço.</p>
+      <div class="kanban">${colunasHtml}</div>
+      <div class="kanban-arquivo">
+        <div class="d-flex align-items-center flex-wrap gap-2">
+          <span class="small fw-semibold text-muted">Encerrados sem atendimento:</span>
+          ${botaoArquivo('recusado', 'Recusadas')}
+          ${botaoArquivo('cancelado', 'Canceladas')}
+        </div>
+        ${arquivoHtml}
+      </div>
+    </div>`;
+
+  document.getElementById('tela-atendimentos').addEventListener('click', (event) => {
+    const botaoAcao = event.target.closest('[data-acao-atendimento]');
+    if (botaoAcao) {
+      executarAcaoAtendimento(Number(botaoAcao.dataset.id), botaoAcao.dataset.acaoAtendimento);
+      return;
+    }
+    const botaoAbrir = event.target.closest('[data-abrir-atendimento]');
+    if (botaoAbrir) abrirAtendimento(Number(botaoAbrir.dataset.abrirAtendimento));
+  });
+}
+
+function cardQuadroAtendimento(a) {
+  const botao = (acao, classe, icone, rotulo) =>
+    `<button type="button" class="btn btn-sm ${classe}" data-acao-atendimento="${acao}" data-id="${a.id}"><i class="bi ${icone}"></i> ${rotulo}</button>`;
+  const botaoRegistro = `<button type="button" class="btn btn-sm btn-outline-primary" data-abrir-atendimento="${a.id}"><i class="bi bi-clipboard2-check"></i> Registro</button>`;
+  const acoes = {
+    solicitado: botao('confirmar', 'btn-success', 'bi-check-lg', 'Aceitar') + botao('recusar', 'btn-outline-danger', 'bi-x-lg', 'Recusar'),
+    confirmado: botao('iniciar', 'btn-tm-primary', 'bi-play-fill', 'Iniciar atendimento') + botao('cancelar', 'btn-outline-danger', 'bi-x-circle', 'Cancelar'),
+    em_andamento: botaoRegistro + botao('concluir', 'btn-success', 'bi-check2-circle', 'Concluir'),
+    concluido: botaoRegistro + (a.numero_os ? `<a class="btn btn-sm btn-outline-secondary" href="#oficina-os?id=${a.id}"><i class="bi bi-printer"></i> Imprimir OS</a>` : '')
+  }[a.status] || '';
+  const registro = ['em_andamento', 'concluido'].includes(a.status) ? `
+      <div class="kanban-card-registro">
+        ${a.numero_os ? `<span><i class="bi bi-file-earmark-text"></i> OS ${fmtNumeroOS(a.numero_os)}</span>` : ''}
+        <span title="Fotos registradas"><i class="bi bi-camera"></i> ${a.total_fotos}</span>
+        <span title="Peças, produtos e mão de obra"><i class="bi bi-box-seam"></i> ${a.total_itens}</span>
+      </div>` : '';
+  return `
+    <article class="kanban-card" data-status="${a.status}">
+      <button type="button" class="kanban-card-abrir" data-abrir-atendimento="${a.id}">
+        <span class="kanban-card-data"><i class="bi bi-calendar3"></i> ${fmtData(a.data_hora)}</span>
+        <span class="kanban-card-servico">${escapeHtml(a.servico)}</span>
+      </button>
+      <div class="kanban-card-info"><i class="bi bi-person"></i> ${escapeHtml(a.cliente_nome)}${a.cliente_tel ? ` · ${escapeHtml(a.cliente_tel)}` : ''}</div>
+      <div class="kanban-card-info"><i class="bi bi-car-front"></i> ${escapeHtml(a.marca)} ${escapeHtml(a.modelo)} ${a.ano || ''} <span class="placa-badge placa-badge-sm">${escapeHtml(a.placa)}</span></div>
+      <div class="kanban-card-info text-muted"><i class="bi bi-clock"></i> ~${a.duracao_minutos} min · ${fmtMoney(a.valor_estimado)}</div>
+      ${a.motivo_cancelamento && ['cancelado', 'recusado'].includes(a.status) ? `<div class="kanban-card-info text-muted"><i class="bi bi-chat-left-text"></i> ${escapeHtml(a.motivo_cancelamento)}</div>` : ''}
+      ${registro}
+      ${acoes ? `<div class="kanban-card-acoes">${acoes}</div>` : ''}
+    </article>`;
+}
+
+async function executarAcaoAtendimento(id, acao) {
   let motivo = '';
-  if (acao === 'recusar') {
-    motivo = prompt('Motivo da recusa:');
+  if (acao === 'recusar' || acao === 'cancelar') {
+    motivo = prompt(acao === 'recusar' ? 'Motivo da recusa:' : 'Motivo do cancelamento (opcional):');
     if (motivo === null) return;
-  } else if (acao === 'cancelar') {
-    motivo = prompt('Motivo do cancelamento (opcional):') || '';
-  } else {
-    if (!confirm(`Deseja ${acao} este agendamento?`)) return;
+  } else if (!confirm(ACOES_ATENDIMENTO[acao].pergunta)) {
+    return;
+  }
+
+  const modalEl = document.getElementById('modal-atendimento');
+  const noModal = !!(modalEl && modalEl.classList.contains('show') && atendimentoAberto && atendimentoAberto.agendamento.id === id);
+  try {
+    if (acao === 'concluir' && noModal && registroTextoAlterado && !(await salvarRegistroAtendimento())) return;
+    await api(`/oficina/solicitacoes/${id}/acao`, { method: 'POST', body: { acao, motivo } });
+    showToast(ACOES_ATENDIMENTO[acao].sucesso, 'success');
+  } catch (err) {
+    showToast(err.error || 'Erro ao atualizar o agendamento.', 'error');
+    return;
+  }
+
+  await recarregarTelaOficina();
+  // Ao iniciar, o registro abre em seguida: o primeiro passo é fotografar o veículo.
+  if (acao === 'iniciar' || (acao === 'concluir' && noModal)) {
+    await abrirAtendimento(id);
+  } else if (noModal) {
+    registroTextoAlterado = false;
+    bootstrap.Modal.getInstance(modalEl).hide();
+  }
+}
+
+// Recarrega a página atual (quadro ou agenda) mantendo a posição de rolagem.
+async function recarregarTelaOficina() {
+  const { page, params } = getHashParams();
+  const el = document.getElementById('app-content');
+  const rolagem = window.scrollY;
+  const rolagemQuadro = document.querySelector('.kanban')?.scrollLeft || 0;
+  try {
+    if (page === 'oficina-solicitacoes') await renderOficinaSolicitacoes(el, params);
+    else if (page === 'oficina-agenda') await renderOficinaAgenda(el, params);
+  } catch (err) {
+    showToast(err.error || 'Não foi possível atualizar a tela.', 'error');
+  }
+  atendimentoAlterado = false;
+  window.scrollTo(0, rolagem);
+  const quadro = document.querySelector('.kanban');
+  if (quadro) quadro.scrollLeft = rolagemQuadro;
+}
+
+function garantirModalAtendimento() {
+  let modalEl = document.getElementById('modal-atendimento');
+  if (modalEl) return modalEl;
+
+  // O modal fica no <body> para sobreviver às recargas do quadro e da agenda.
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal fade atd-modal" id="modal-atendimento" tabindex="-1" aria-labelledby="modal-atendimento-titulo" aria-hidden="true">
+      <div class="modal-dialog modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold" id="modal-atendimento-titulo"></h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+          </div>
+          <div class="modal-body" id="modal-atendimento-body"></div>
+          <div class="modal-footer" id="modal-atendimento-footer"></div>
+          <input type="file" id="atd-input-camera" class="d-none" accept="image/*" capture="environment">
+          <input type="file" id="atd-input-galeria" class="d-none" accept="image/*" multiple>
+        </div>
+      </div>
+    </div>`);
+  modalEl = document.getElementById('modal-atendimento');
+
+  modalEl.addEventListener('click', (event) => {
+    const botao = event.target.closest('button');
+    if (!botao || !atendimentoAberto) return;
+    const id = atendimentoAberto.agendamento.id;
+    if (botao.dataset.acaoAtendimento) executarAcaoAtendimento(id, botao.dataset.acaoAtendimento);
+    else if (botao.dataset.selecionarFoto) document.getElementById(`atd-input-${botao.dataset.selecionarFoto}`).click();
+    else if (botao.dataset.excluirFoto) excluirFotoAtendimento(Number(botao.dataset.excluirFoto));
+    else if (botao.dataset.editarItem) editarItemAtendimento(Number(botao.dataset.editarItem));
+    else if (botao.dataset.excluirItem) excluirItemAtendimento(Number(botao.dataset.excluirItem));
+    else if (botao.id === 'btn-cancelar-item') limparFormItemAtendimento();
+    else if (botao.id === 'btn-imprimir-os-modal') {
+      bootstrap.Modal.getInstance(modalEl).hide();
+      navegarPara('oficina-os', { id });
+    }
+  });
+  modalEl.addEventListener('change', (event) => {
+    if (event.target.matches('#atd-input-camera, #atd-input-galeria')) {
+      const arquivos = [...event.target.files];
+      event.target.value = '';
+      if (arquivos.length) enviarFotosAtendimento(arquivos);
+    } else if (event.target.id === 'item-tipo') {
+      atualizarCampoValorItem();
+    }
+  });
+  modalEl.addEventListener('input', (event) => {
+    if (event.target.closest('#form-registro-atendimento')) registroTextoAlterado = true;
+  });
+  modalEl.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (event.target.id === 'form-registro-atendimento') salvarRegistroAtendimento();
+    else if (event.target.id === 'form-item-atendimento') salvarItemAtendimento();
+  });
+  modalEl.addEventListener('hide.bs.modal', (event) => {
+    if (registroTextoAlterado && !confirm('O relato tem alterações não salvas. Fechar mesmo assim?')) event.preventDefault();
+  });
+  modalEl.addEventListener('hidden.bs.modal', () => {
+    atendimentoAberto = null;
+    registroTextoAlterado = false;
+    if (atendimentoAlterado) recarregarTelaOficina();
+  });
+  window.addEventListener('hashchange', () => bootstrap.Modal.getInstance(modalEl)?.hide());
+  return modalEl;
+}
+
+async function abrirAtendimento(id) {
+  const modalEl = garantirModalAtendimento();
+  const body = document.getElementById('modal-atendimento-body');
+  if (!modalEl.classList.contains('show')) {
+    document.getElementById('modal-atendimento-titulo').innerHTML = '<i class="bi bi-clipboard2-check"></i> Atendimento';
+    body.innerHTML = '<div class="loading">Carregando...</div>';
+    document.getElementById('modal-atendimento-footer').innerHTML = '';
+    bootstrap.Modal.getOrCreateInstance(modalEl).show();
   }
   try {
-    await api(`/oficina/solicitacoes/${id}/acao`, { method: 'POST', body: { acao, motivo } });
-    showToast('Status atualizado.', 'success');
-    await renderOficinaSolicitacoes(document.getElementById('app-content'), new URLSearchParams(window.location.hash.split('?')[1] || ''));
-  } catch (err) { showToast(err.error || 'Erro', 'error'); }
+    atendimentoAberto = await api(`/oficina/agendamento/${id}`);
+    registroTextoAlterado = false;
+    renderModalAtendimento();
+  } catch (err) {
+    body.innerHTML = `<div class="alert alert-danger">${escapeHtml(err.error || 'Erro ao carregar o atendimento.')}</div>`;
+  }
+}
+
+function renderModalAtendimento() {
+  const { agendamento: a, fotos, itens, totais } = atendimentoAberto;
+  const editavel = a.status === 'em_andamento';
+  const temRegistro = ['em_andamento', 'concluido'].includes(a.status) || fotos.length || itens.length;
+  const dicas = {
+    solicitado: 'Aceite a solicitação para colocá-la na fila de atendimento.',
+    confirmado: 'Quando o veículo chegar, clique em <strong>Iniciar atendimento</strong> para abrir a OS e registrar fotos, relato, peças, produtos e mão de obra.'
+  };
+
+  document.getElementById('modal-atendimento-titulo').innerHTML = a.numero_os
+    ? `<i class="bi bi-file-earmark-text"></i> OS ${fmtNumeroOS(a.numero_os)}`
+    : `<i class="bi bi-calendar-event"></i> Agendamento #${String(a.id).padStart(5, '0')}`;
+
+  document.getElementById('modal-atendimento-body').innerHTML = `
+    ${htmlResumoAtendimento(a)}
+    ${temRegistro ? `
+      <section class="atd-secao" id="atd-fotos">${htmlFotosAtendimento(fotos, editavel)}</section>
+      <section class="atd-secao">${htmlTextosAtendimento(a, editavel)}</section>
+      <section class="atd-secao">
+        <h6 class="atd-secao-titulo"><i class="bi bi-box-seam"></i> Peças, produtos e mão de obra</h6>
+        ${editavel ? htmlFormItemAtendimento() : ''}
+        <div id="atd-itens">${htmlListaItensAtendimento(itens, totais, editavel)}</div>
+      </section>` : ''}
+    ${!temRegistro && dicas[a.status] ? `<div class="alert alert-light border small mt-3 mb-0"><i class="bi bi-info-circle text-tm-primary"></i> ${dicas[a.status]}</div>` : ''}`;
+
+  document.getElementById('modal-atendimento-footer').innerHTML = htmlAcoesModalAtendimento(a);
+  if (editavel) atualizarCampoValorItem();
+}
+
+function htmlResumoAtendimento(a) {
+  return `
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+      <span class="small text-muted">Agendamento #${String(a.id).padStart(5, '0')}${a.numero_os ? ` · OS ${fmtNumeroOS(a.numero_os)}` : ''}</span>
+      ${badgeStatus(a.status)}
+    </div>
+    <div class="row g-2">
+      <div class="col-md-6"><div class="atd-info">
+        <div class="atd-info-rotulo"><i class="bi bi-person"></i> Cliente</div>
+        <div class="fw-semibold">${escapeHtml(a.cliente_nome)}</div>
+        ${a.cliente_telefone ? `<div class="small text-muted"><i class="bi bi-telephone"></i> ${escapeHtml(a.cliente_telefone)}</div>` : ''}
+        <div class="small text-muted text-break"><i class="bi bi-envelope"></i> ${escapeHtml(a.cliente_email)}</div>
+      </div></div>
+      <div class="col-md-6"><div class="atd-info">
+        <div class="atd-info-rotulo"><i class="bi bi-car-front"></i> Veículo</div>
+        <div class="fw-semibold">${escapeHtml(a.marca)} ${escapeHtml(a.modelo)} ${a.ano || ''}</div>
+        <span class="placa-badge mt-1">${escapeHtml(a.placa)}</span>
+      </div></div>
+      <div class="col-md-6"><div class="atd-info">
+        <div class="atd-info-rotulo"><i class="bi bi-tools"></i> Serviço agendado</div>
+        <div class="fw-semibold">${escapeHtml(a.servico)}</div>
+        <div class="small text-muted">${escapeHtml(a.categoria)} · ~${a.duracao_minutos} min · ${fmtMoney(a.valor_estimado)}</div>
+      </div></div>
+      <div class="col-md-6"><div class="atd-info">
+        <div class="atd-info-rotulo"><i class="bi bi-calendar3"></i> Datas</div>
+        <div class="small"><span class="text-muted">Agendado para</span> ${fmtData(a.data_hora)}</div>
+        ${a.iniciado_em ? `<div class="small"><span class="text-muted">Início do atendimento</span> ${fmtData(a.iniciado_em)}</div>` : ''}
+        ${a.concluido_em ? `<div class="small"><span class="text-muted">Conclusão</span> ${fmtData(a.concluido_em)}</div>` : ''}
+      </div></div>
+    </div>
+    ${a.motivo_cancelamento && ['cancelado', 'recusado'].includes(a.status) ? `<div class="alert alert-light border small mt-3 mb-0"><strong>Motivo:</strong> ${escapeHtml(a.motivo_cancelamento)}</div>` : ''}`;
+}
+
+function htmlFotosAtendimento(fotos, editavel) {
+  const botoes = editavel ? `
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+      <button type="button" class="btn btn-sm btn-tm-primary" data-selecionar-foto="camera"><i class="bi bi-camera"></i> Tirar foto</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-selecionar-foto="galeria"><i class="bi bi-images"></i> Galeria</button>
+      <span class="small text-muted" id="atd-fotos-status" role="status"></span>
+    </div>` : '';
+  const grade = fotos.length
+    ? `<div class="atd-fotos-grade">${fotos.map(f => `
+        <figure class="atd-foto">
+          <a href="${escapeAttr(f.url)}" target="_blank" rel="noopener" title="Abrir em tamanho real">
+            <img src="${escapeAttr(f.url)}" alt="Foto do veículo registrada em ${fmtData(f.criado_em)}" loading="lazy">
+          </a>
+          ${editavel ? `<button type="button" class="atd-foto-excluir" data-excluir-foto="${f.id}" aria-label="Excluir foto"><i class="bi bi-trash3"></i></button>` : ''}
+        </figure>`).join('')}</div>`
+    : `<p class="small text-muted mb-0">${editavel ? 'Fotografe o veículo na chegada (lataria, painel, quilometragem) e as peças substituídas.' : 'Nenhuma foto registrada.'}</p>`;
+  return `
+    <h6 class="atd-secao-titulo"><i class="bi bi-camera"></i> Fotos do veículo <span class="text-muted fw-normal">(${fotos.length})</span></h6>
+    ${botoes}${grade}`;
+}
+
+function htmlTextosAtendimento(a, editavel) {
+  const titulo = '<h6 class="atd-secao-titulo"><i class="bi bi-card-text"></i> Relato e serviços</h6>';
+  if (!editavel) {
+    const bloco = (rotulo, texto) => `
+      <div class="mb-2">
+        <div class="atd-info-rotulo">${rotulo}</div>
+        <div class="atd-texto">${texto ? escapeHtml(texto) : '<span class="text-muted">Não informado.</span>'}</div>
+      </div>`;
+    return titulo + bloco('Defeito reclamado', a.defeito_reclamado) + bloco('Defeito constatado / descrição dos serviços', a.descricao_servicos);
+  }
+  return `${titulo}
+    <form id="form-registro-atendimento">
+      <div class="mb-2">
+        <label class="form-label" for="atd-defeito">Defeito reclamado (o que o cliente relatou ou pediu)</label>
+        <textarea id="atd-defeito" class="form-control" rows="2" maxlength="2000" placeholder="Ex.: Troca de óleo; luz do airbag acesa no painel">${escapeHtml(a.defeito_reclamado || '')}</textarea>
+      </div>
+      <div class="mb-2">
+        <label class="form-label" for="atd-descricao">Defeito constatado / descrição dos serviços</label>
+        <textarea id="atd-descricao" class="form-control" rows="4" maxlength="2000" placeholder="O que foi encontrado e os serviços que serão ou foram realizados.">${escapeHtml(a.descricao_servicos || '')}</textarea>
+      </div>
+      <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span class="small text-muted">Esses textos saem na ordem de serviço.</span>
+        <button class="btn btn-sm btn-tm-primary"><i class="bi bi-check-lg"></i> Salvar relato</button>
+      </div>
+    </form>`;
+}
+
+function htmlFormItemAtendimento() {
+  const tipos = Object.entries(TIPOS_ITEM_ATENDIMENTO).map(([valor, t]) => `<option value="${valor}">${t.nome}</option>`).join('');
+  const unidades = UNIDADES_ITEM_ATENDIMENTO.map(u => `<option value="${u}">${u}</option>`).join('');
+  return `
+    <form id="form-item-atendimento" class="atd-item-form row g-2">
+      <input type="hidden" id="item-id">
+      <div class="col-sm-5">
+        <label class="form-label" for="item-tipo">Tipo</label>
+        <select id="item-tipo" class="form-select form-select-sm">${tipos}</select>
+      </div>
+      <div class="col-sm-7">
+        <label class="form-label" for="item-descricao">Descrição *</label>
+        <input id="item-descricao" class="form-control form-control-sm" maxlength="120" list="item-sugestoes" placeholder="Ex.: Filtro de óleo" required>
+        <datalist id="item-sugestoes">${SUGESTOES_ITEM_ATENDIMENTO.map(s => `<option value="${s}">`).join('')}</datalist>
+      </div>
+      <div class="col-6 col-sm-3">
+        <label class="form-label" for="item-codigo">Código</label>
+        <input id="item-codigo" class="form-control form-control-sm" maxlength="40" placeholder="Opcional">
+      </div>
+      <div class="col-6 col-sm-2">
+        <label class="form-label" for="item-quantidade">Qtd. *</label>
+        <input type="number" id="item-quantidade" class="form-control form-control-sm" min="0.01" max="9999" step="0.01" value="1" required>
+      </div>
+      <div class="col-6 col-sm-2">
+        <label class="form-label" for="item-unidade">Unid.</label>
+        <select id="item-unidade" class="form-select form-select-sm">${unidades}</select>
+      </div>
+      <div class="col-6 col-sm-3">
+        <label class="form-label" for="item-valor">Valor unit. (R$)</label>
+        <input type="number" id="item-valor" class="form-control form-control-sm" min="0" max="1000000" step="0.01" placeholder="0,00">
+      </div>
+      <div class="col-sm-2 d-flex align-items-end">
+        <button class="btn btn-sm btn-tm-primary w-100" id="btn-salvar-item"><i class="bi bi-plus-lg"></i> Adicionar</button>
+      </div>
+      <div class="col-12 d-none" id="item-edicao-aviso">
+        <span class="small text-muted">Editando um item já lançado.</span>
+        <button type="button" class="btn btn-sm btn-link p-0 ms-1 align-baseline" id="btn-cancelar-item">Cancelar edição</button>
+      </div>
+    </form>`;
+}
+
+function htmlListaItensAtendimento(itens, totais, editavel) {
+  if (!itens.length) return '<p class="small text-muted mb-0">Nenhuma peça, produto ou mão de obra lançada.</p>';
+  const grupos = Object.entries(TIPOS_ITEM_ATENDIMENTO).map(([tipo, info]) => {
+    const doTipo = itens.filter(i => i.tipo === tipo);
+    if (!doTipo.length) return '';
+    return `
+      <div class="atd-itens-grupo">
+        <div class="atd-itens-grupo-titulo"><i class="bi ${info.icone}"></i> ${info.grupo}</div>
+        <ul class="list-unstyled mb-0">${doTipo.map(i => `
+          <li class="atd-item">
+            <span class="atd-item-qtd">${fmtQuantidade(i.quantidade)} ${escapeHtml(i.unidade)}</span>
+            <span class="atd-item-desc">${escapeHtml(i.descricao)}${i.codigo ? ` <span class="text-muted small">· cód. ${escapeHtml(i.codigo)}</span>` : ''}</span>
+            <span class="atd-item-valor">${tipo === 'peca_retirada' ? '' : fmtValorOS(i.valor_total)}</span>
+            ${editavel ? `<span class="atd-item-acoes">
+              <button type="button" class="btn btn-sm btn-link p-1" data-editar-item="${i.id}" aria-label="Editar ${escapeAttr(i.descricao)}"><i class="bi bi-pencil"></i></button>
+              <button type="button" class="btn btn-sm btn-link text-danger p-1" data-excluir-item="${i.id}" aria-label="Excluir ${escapeAttr(i.descricao)}"><i class="bi bi-trash3"></i></button>
+            </span>` : ''}
+          </li>`).join('')}
+        </ul>
+      </div>`;
+  }).join('');
+  return `${grupos}
+    <dl class="atd-itens-totais">
+      <div><dt>Peças e produtos</dt><dd>${fmtValorOS(totais.pecas_produtos)}</dd></div>
+      <div><dt>Mão de obra</dt><dd>${fmtValorOS(totais.mao_de_obra)}</dd></div>
+      <div class="atd-itens-total"><dt>Total da OS</dt><dd>${fmtValorOS(totais.geral)}</dd></div>
+    </dl>`;
+}
+
+function htmlAcoesModalAtendimento(a) {
+  const botao = (acao, classe, icone, rotulo) =>
+    `<button type="button" class="btn ${classe}" data-acao-atendimento="${acao}"><i class="bi ${icone}"></i> ${rotulo}</button>`;
+  const fechar = '<button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Fechar</button>';
+  if (a.status === 'solicitado') {
+    return botao('recusar', 'btn-outline-danger me-auto', 'bi-x-lg', 'Recusar') + botao('confirmar', 'btn-success', 'bi-check-lg', 'Aceitar');
+  }
+  if (a.status === 'confirmado') {
+    return botao('cancelar', 'btn-outline-danger me-auto', 'bi-x-circle', 'Cancelar') + botao('iniciar', 'btn-tm-primary', 'bi-play-fill', 'Iniciar atendimento');
+  }
+  if (a.status === 'em_andamento') {
+    return botao('cancelar', 'btn-outline-danger me-auto', 'bi-x-circle', 'Cancelar atendimento') + botao('concluir', 'btn-success', 'bi-check2-circle', 'Concluir serviço');
+  }
+  if (a.status === 'concluido' && a.numero_os) {
+    return fechar + '<button type="button" class="btn btn-tm-primary" id="btn-imprimir-os-modal"><i class="bi bi-printer"></i> Imprimir OS</button>';
+  }
+  return fechar;
+}
+
+// Recarrega só uma seção do modal, para não perder o relato que está sendo digitado.
+async function atualizarAtendimentoAberto(secao) {
+  if (!atendimentoAberto) return;
+  const id = atendimentoAberto.agendamento.id;
+  const data = await api(`/oficina/agendamento/${id}`);
+  if (!atendimentoAberto || atendimentoAberto.agendamento.id !== id) return;
+  atendimentoAberto = data;
+  const editavel = data.agendamento.status === 'em_andamento';
+  if (secao === 'fotos') document.getElementById('atd-fotos').innerHTML = htmlFotosAtendimento(data.fotos, editavel);
+  else document.getElementById('atd-itens').innerHTML = htmlListaItensAtendimento(data.itens, data.totais, editavel);
+}
+
+async function salvarRegistroAtendimento() {
+  try {
+    await api(`/oficina/agendamento/${atendimentoAberto.agendamento.id}/registro`, {
+      method: 'PUT',
+      body: {
+        defeito_reclamado: document.getElementById('atd-defeito').value,
+        descricao_servicos: document.getElementById('atd-descricao').value
+      }
+    });
+    registroTextoAlterado = false;
+    showToast('Relato salvo.', 'success');
+    return true;
+  } catch (err) {
+    showToast(err.error || 'Erro ao salvar o relato.', 'error');
+    return false;
+  }
+}
+
+function atualizarCampoValorItem() {
+  const retirada = document.getElementById('item-tipo').value === 'peca_retirada';
+  const valor = document.getElementById('item-valor');
+  valor.disabled = retirada;
+  if (retirada) valor.value = '';
+}
+
+function limparFormItemAtendimento() {
+  const tipo = document.getElementById('item-tipo').value;
+  document.getElementById('form-item-atendimento').reset();
+  document.getElementById('item-id').value = '';
+  // Mantém o tipo escolhido para facilitar lançamentos em sequência.
+  document.getElementById('item-tipo').value = tipo;
+  document.getElementById('btn-salvar-item').innerHTML = '<i class="bi bi-plus-lg"></i> Adicionar';
+  document.getElementById('item-edicao-aviso').classList.add('d-none');
+  atualizarCampoValorItem();
+}
+
+function editarItemAtendimento(itemId) {
+  const item = atendimentoAberto.itens.find(i => i.id === itemId);
+  if (!item) return;
+  document.getElementById('item-id').value = item.id;
+  document.getElementById('item-tipo').value = item.tipo;
+  document.getElementById('item-descricao').value = item.descricao;
+  document.getElementById('item-codigo').value = item.codigo || '';
+  document.getElementById('item-quantidade').value = item.quantidade;
+  document.getElementById('item-unidade').value = item.unidade;
+  document.getElementById('item-valor').value = item.valor_unitario ?? '';
+  document.getElementById('btn-salvar-item').innerHTML = '<i class="bi bi-check-lg"></i> Salvar';
+  document.getElementById('item-edicao-aviso').classList.remove('d-none');
+  atualizarCampoValorItem();
+  document.getElementById('form-item-atendimento').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  document.getElementById('item-descricao').focus();
+}
+
+async function salvarItemAtendimento() {
+  const id = atendimentoAberto.agendamento.id;
+  const itemId = document.getElementById('item-id').value;
+  const botao = document.getElementById('btn-salvar-item');
+  botao.disabled = true;
+  try {
+    await api(itemId ? `/oficina/agendamento/${id}/itens/${itemId}` : `/oficina/agendamento/${id}/itens`, {
+      method: itemId ? 'PUT' : 'POST',
+      body: {
+        tipo: document.getElementById('item-tipo').value,
+        codigo: document.getElementById('item-codigo').value.trim(),
+        descricao: document.getElementById('item-descricao').value.trim(),
+        quantidade: document.getElementById('item-quantidade').value,
+        unidade: document.getElementById('item-unidade').value,
+        valor_unitario: document.getElementById('item-valor').value
+      }
+    });
+    showToast(itemId ? 'Item atualizado.' : 'Item adicionado.', 'success');
+    atendimentoAlterado = true;
+    limparFormItemAtendimento();
+    await atualizarAtendimentoAberto('itens');
+    document.getElementById('item-descricao').focus();
+  } catch (err) {
+    showToast(err.error || 'Erro ao salvar o item.', 'error');
+  } finally {
+    botao.disabled = false;
+  }
+}
+
+async function excluirItemAtendimento(itemId) {
+  if (!confirm('Remover este item do registro?')) return;
+  try {
+    await api(`/oficina/agendamento/${atendimentoAberto.agendamento.id}/itens/${itemId}`, { method: 'DELETE' });
+    atendimentoAlterado = true;
+    if (document.getElementById('item-id').value === String(itemId)) limparFormItemAtendimento();
+    await atualizarAtendimentoAberto('itens');
+    showToast('Item removido.', 'success');
+  } catch (err) {
+    showToast(err.error || 'Erro ao remover o item.', 'error');
+  }
+}
+
+// Fotos de celular costumam passar de 5 MB: reduz para no máximo 1600 px em JPEG
+// antes do envio. Se o navegador não conseguir processar, envia o arquivo original.
+async function prepararFotoParaEnvio(arquivo) {
+  try {
+    const imagem = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
+    const escala = Math.min(1, 1600 / Math.max(imagem.width, imagem.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(imagem.width * escala);
+    canvas.height = Math.round(imagem.height * escala);
+    const contexto = canvas.getContext('2d');
+    contexto.fillStyle = '#fff';
+    contexto.fillRect(0, 0, canvas.width, canvas.height);
+    contexto.drawImage(imagem, 0, 0, canvas.width, canvas.height);
+    imagem.close();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    const formatoAceito = ['image/jpeg', 'image/png', 'image/webp'].includes(arquivo.type);
+    if (blob && (!formatoAceito || blob.size < arquivo.size)) return new File([blob], 'foto.jpg', { type: 'image/jpeg' });
+  } catch (err) {
+    // segue com o arquivo original
+  }
+  return arquivo;
+}
+
+async function enviarFotosAtendimento(arquivos) {
+  const id = atendimentoAberto.agendamento.id;
+  const status = document.getElementById('atd-fotos-status');
+  document.querySelectorAll('#atd-fotos [data-selecionar-foto]').forEach(b => { b.disabled = true; });
+  let enviadas = 0;
+  try {
+    for (const arquivo of arquivos) {
+      status.textContent = `Enviando ${enviadas + 1} de ${arquivos.length}...`;
+      const foto = await prepararFotoParaEnvio(arquivo);
+      const formData = new FormData();
+      formData.append('foto', foto, foto.name);
+      await apiUpload(`/oficina/agendamento/${id}/fotos`, formData);
+      enviadas++;
+    }
+    showToast(enviadas === 1 ? 'Foto adicionada.' : `${enviadas} fotos adicionadas.`, 'success');
+  } catch (err) {
+    showToast(err.error || err.message || 'Não foi possível enviar a foto.', 'error');
+  }
+  if (enviadas) atendimentoAlterado = true;
+  if (atendimentoAberto && atendimentoAberto.agendamento.id === id) await atualizarAtendimentoAberto('fotos');
+}
+
+async function excluirFotoAtendimento(fotoId) {
+  if (!confirm('Excluir esta foto?')) return;
+  try {
+    await api(`/oficina/agendamento/${atendimentoAberto.agendamento.id}/fotos/${fotoId}`, { method: 'DELETE' });
+    atendimentoAlterado = true;
+    await atualizarAtendimentoAberto('fotos');
+    showToast('Foto removida.', 'success');
+  } catch (err) {
+    showToast(err.error || 'Erro ao remover a foto.', 'error');
+  }
+}
+
+// ─── ORDEM DE SERVIÇO ───────────────────────────────
+// Documento descritivo (sem valor fiscal), impresso em duas vias para assinatura.
+async function renderOficinaOS(el, params) {
+  const id = params.get('id');
+  if (!id) {
+    el.innerHTML = '<div class="alert alert-warning">Ordem de serviço não informada. Abra a OS pelo quadro de Solicitações.</div>';
+    return;
+  }
+  el.innerHTML = '<div class="loading">Gerando ordem de serviço...</div>';
+  const data = await api(`/oficina/agendamento/${encodeURIComponent(id)}/os`);
+  el.innerHTML = `
+    <div class="os-toolbar no-print">
+      <a href="#oficina-solicitacoes" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> Voltar ao quadro</a>
+      <div class="d-flex align-items-center flex-wrap gap-2 ms-auto">
+        <span class="small text-muted">Sai em duas vias: cliente e oficina.</span>
+        <button type="button" id="btn-imprimir-os" class="btn btn-tm-primary"><i class="bi bi-printer"></i> Imprimir OS</button>
+      </div>
+    </div>
+    ${htmlViaOrdemServico(data, 'Via do cliente')}
+    ${htmlViaOrdemServico(data, 'Via da oficina')}`;
+  document.getElementById('btn-imprimir-os').addEventListener('click', () => window.print());
+}
+
+function htmlViaOrdemServico({ os, oficina, itens, totais }, via) {
+  const endereco = [
+    [oficina.logradouro, oficina.numero].filter(Boolean).join(', '),
+    oficina.bairro,
+    [oficina.cidade, oficina.uf].filter(Boolean).join('/'),
+    oficina.cep ? `CEP ${oficina.cep}` : ''
+  ].filter(Boolean).map(escapeHtml).join(' · ');
+  const contato = [oficina.telefone ? `Fone ${oficina.telefone}` : '', oficina.email].filter(Boolean).map(escapeHtml).join(' · ');
+  const campo = (rotulo, valor, classe = '') => `
+    <div class="os-campo ${classe}">
+      <span class="os-campo-rotulo">${rotulo}</span>
+      <span class="os-campo-valor">${valor ? escapeHtml(String(valor)) : '—'}</span>
+    </div>`;
+  const linhas = (lista) => lista.map(i => `
+    <tr>
+      <td>${i.codigo ? escapeHtml(i.codigo) : '—'}</td>
+      <td>${escapeHtml(i.descricao)}</td>
+      <td class="text-end text-nowrap">${fmtQuantidade(i.quantidade)} ${escapeHtml(i.unidade)}</td>
+      <td class="text-end text-nowrap">${fmtValorOS(i.valor_unitario)}</td>
+      <td class="text-end text-nowrap">${fmtValorOS(i.valor_total)}</td>
+    </tr>`).join('');
+  const grupo = (titulo, lista) => lista.length ? `<tr class="os-grupo"><td colspan="5">${titulo}</td></tr>${linhas(lista)}` : '';
+  const pecas = itens.filter(i => i.tipo === 'peca_instalada' || i.tipo === 'produto');
+  const maoDeObra = itens.filter(i => i.tipo === 'mao_de_obra');
+  const retiradas = itens.filter(i => i.tipo === 'peca_retirada');
+  const local = [oficina.cidade, oficina.uf].filter(Boolean).join('/');
+
+  return `
+    <article class="os-documento">
+      <header class="os-cabecalho">
+        <div>
+          <div class="os-oficina-nome">${escapeHtml(oficina.nome_fantasia)}</div>
+          ${oficina.razao_social ? `<div>${escapeHtml(oficina.razao_social)}</div>` : ''}
+          <div>CNPJ ${escapeHtml(oficina.cnpj)}</div>
+          ${endereco ? `<div>${endereco}</div>` : ''}
+          ${contato ? `<div>${contato}</div>` : ''}
+        </div>
+        <div class="os-numero">
+          <div class="os-numero-rotulo">Ordem de serviço</div>
+          <div class="os-numero-valor">Nº ${fmtNumeroOS(os.numero_os)}</div>
+          <div class="os-via">${via}</div>
+        </div>
+      </header>
+
+      <div class="os-meta">
+        <span><strong>Abertura:</strong> ${fmtData(os.iniciado_em)}</span>
+        <span><strong>Conclusão:</strong> ${fmtData(os.concluido_em)}</span>
+        <span><strong>Agendamento:</strong> #${String(os.id).padStart(5, '0')} · ${escapeHtml(os.servico)} · ${fmtData(os.data_hora)}</span>
+      </div>
+
+      <section class="os-bloco">
+        <h2 class="os-bloco-titulo">Dados do cliente</h2>
+        <div class="os-campos">
+          ${campo('Nome', os.cliente_nome, 'os-campo-largo')}
+          ${campo('CPF', os.cliente_cpf)}
+          ${campo('Telefone', os.cliente_telefone)}
+          ${campo('E-mail', os.cliente_email, 'os-campo-largo')}
+        </div>
+      </section>
+
+      <section class="os-bloco">
+        <h2 class="os-bloco-titulo">Dados do veículo</h2>
+        <div class="os-campos">
+          ${campo('Marca', os.marca)}
+          ${campo('Modelo', os.modelo)}
+          ${campo('Ano', os.ano)}
+          ${campo('Placa', os.placa)}
+        </div>
+      </section>
+
+      <div class="os-caixas">
+        <section class="os-caixa">
+          <h2 class="os-bloco-titulo">Defeito reclamado</h2>
+          <p>${os.defeito_reclamado ? escapeHtml(os.defeito_reclamado) : '—'}</p>
+        </section>
+        <section class="os-caixa">
+          <h2 class="os-bloco-titulo">Defeito constatado / descrição dos serviços</h2>
+          <p>${os.descricao_servicos ? escapeHtml(os.descricao_servicos) : '—'}</p>
+        </section>
+      </div>
+
+      <section class="os-bloco">
+        <h2 class="os-bloco-titulo">Peças / mão de obra</h2>
+        <table class="os-tabela">
+          <thead><tr><th>Código</th><th>Descrição</th><th class="text-end">Qtde.</th><th class="text-end">Valor unit.</th><th class="text-end">Valor</th></tr></thead>
+          <tbody>
+            ${grupo('Peças e produtos', pecas)}
+            ${grupo('Mão de obra', maoDeObra)}
+            ${pecas.length || maoDeObra.length ? '' : '<tr><td colspan="5" class="text-center">Nenhum item lançado.</td></tr>'}
+          </tbody>
+          <tfoot>
+            <tr><td colspan="4" class="text-end">Peças e produtos</td><td class="text-end text-nowrap">${fmtValorOS(totais.pecas_produtos)}</td></tr>
+            <tr><td colspan="4" class="text-end">Mão de obra</td><td class="text-end text-nowrap">${fmtValorOS(totais.mao_de_obra)}</td></tr>
+            <tr class="os-total"><td colspan="4" class="text-end">Total</td><td class="text-end text-nowrap">${fmtValorOS(totais.geral)}</td></tr>
+          </tfoot>
+        </table>
+      </section>
+
+      ${retiradas.length ? `
+      <section class="os-bloco">
+        <h2 class="os-bloco-titulo">Peças retiradas do veículo</h2>
+        <p class="mb-0">${retiradas.map(i => `${fmtQuantidade(i.quantidade)} ${escapeHtml(i.unidade)} · ${escapeHtml(i.descricao)}${i.codigo ? ` (cód. ${escapeHtml(i.codigo)})` : ''}`).join('; ')}</p>
+      </section>` : ''}
+
+      <div class="os-assinaturas">
+        <div>
+          <div class="os-assinatura-linha"></div>
+          <div class="fw-semibold">${escapeHtml(oficina.nome_fantasia)}</div>
+          <div class="os-assinatura-rotulo">Assinatura / carimbo da oficina</div>
+        </div>
+        <div>
+          <div class="os-assinatura-linha"></div>
+          <div class="fw-semibold">${escapeHtml(os.cliente_nome)}</div>
+          <div class="os-assinatura-rotulo">Assinatura do cliente</div>
+        </div>
+      </div>
+
+      <footer class="os-rodape">
+        <span>${local ? `${escapeHtml(local)}, ` : ''}${new Date().toLocaleDateString('pt-BR')}</span>
+        <strong>Documento sem valor fiscal</strong>
+        <span>Emitido pelo TechMotors</span>
+      </footer>
+    </article>`;
 }
 
 async function renderOficinaDisponibilidade(el) {

@@ -1,11 +1,46 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+
 import { Router, Response } from 'express';
+import multer from 'multer';
 
 import db from '../config/database';
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
+import {
+  calcularTotaisAtendimento,
+  obterTransicaoAtendimento,
+  validarItemAtendimento,
+  validarRegistroAtendimento,
+  valorTotalItem,
+} from '../utils/atendimento';
 import { gerarCsv, CsvValue } from '../utils/csv';
+import { mascararCpf } from '../utils/documentos';
 
 const router = Router();
 router.use(autenticar, exigirTipo('oficina'));
+
+// Fotos do atendimento ficam em frontend/uploads/atendimentos (servidas como estáticos).
+const fotosAtendimentoDir = path.join(__dirname, '../../../frontend/uploads/atendimentos');
+if (!fs.existsSync(fotosAtendimentoDir)) fs.mkdirSync(fotosAtendimentoDir, { recursive: true });
+
+const LIMITE_FOTOS_ATENDIMENTO = 20;
+const LIMITE_ITENS_ATENDIMENTO = 60;
+const LIMITE_CONCLUIDOS_QUADRO = 20;
+
+const uploadFotoAtendimento = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, fotosAtendimentoDir),
+    // Nome aleatório: as fotos mostram a placa do veículo e a URL não pode ser adivinhável.
+    filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: 8 * 1024 * 1024 }, // 8MB
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
+    if (allowed.includes(path.extname(file.originalname).toLowerCase())) cb(null, true);
+    else cb(new Error('Formato inválido. Use JPG, PNG ou WebP.'));
+  },
+});
 
 // GET /api/oficina/status
 router.get('/status', (req: AuthRequest, res: Response) => {
@@ -111,30 +146,103 @@ router.get('/solicitacoes', (req: AuthRequest, res: Response) => {
   }
 });
 
-// POST /api/oficina/solicitacoes/:id/acao
+// GET /api/oficina/quadro — agendamentos agrupados nas colunas do fluxo de atendimento
+router.get('/quadro', (req: AuthRequest, res: Response) => {
+  try {
+    const select = `SELECT a.*, u.nome AS cliente_nome, u.telefone AS cliente_tel,
+        cs.nome AS servico, v.placa, v.marca, v.modelo, v.ano,
+        (SELECT COUNT(*) FROM agendamento_fotos f WHERE f.agendamento_id=a.id) AS total_fotos,
+        (SELECT COUNT(*) FROM agendamento_itens i WHERE i.agendamento_id=a.id) AS total_itens
+       FROM agendamentos a JOIN usuarios u ON u.id=a.cliente_id
+       JOIN catalogo_servicos cs ON cs.id=a.servico_id JOIN veiculos v ON v.id=a.veiculo_id`;
+    const ativos = db
+      .prepare(
+        `${select} WHERE a.oficina_id=? AND a.status IN ('solicitado','confirmado','em_andamento') ORDER BY a.data_hora`
+      )
+      .all(req.user!.id) as any[];
+    const concluidos = db
+      .prepare(
+        `${select} WHERE a.oficina_id=? AND a.status='concluido'
+         ORDER BY COALESCE(a.concluido_em, a.data_hora) DESC LIMIT ?`
+      )
+      .all(req.user!.id, LIMITE_CONCLUIDOS_QUADRO);
+
+    const colunas: Record<string, unknown[]> = {
+      solicitado: [],
+      confirmado: [],
+      em_andamento: [],
+      concluido: concluidos,
+    };
+    for (const a of ativos) colunas[a.status].push(a);
+
+    const totais: Record<string, number> = {};
+    const porStatus = db
+      .prepare('SELECT status, COUNT(*) as c FROM agendamentos WHERE oficina_id=? GROUP BY status')
+      .all(req.user!.id) as any[];
+    for (const r of porStatus) totais[r.status] = r.c;
+
+    res.json({ colunas, totais });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/oficina/solicitacoes/:id/acao — avança o agendamento no fluxo de atendimento
 router.post('/solicitacoes/:id/acao', (req: AuthRequest, res: Response) => {
   try {
     const id = parseInt(req.params.id);
     const { acao, motivo } = req.body;
-    const check = db.prepare('SELECT * FROM agendamentos WHERE id=? AND oficina_id=?').get(id, req.user!.id);
+    const transicao = obterTransicaoAtendimento(acao);
+    if (!transicao) {
+      res.status(400).json({ error: 'Ação inválida' });
+      return;
+    }
+    const check = db.prepare('SELECT status FROM agendamentos WHERE id=? AND oficina_id=?').get(id, req.user!.id) as
+      | { status: string }
+      | undefined;
     if (!check) {
       res.status(404).json({ error: 'Agendamento não encontrado' });
       return;
     }
-
-    if (acao === 'confirmar') db.prepare("UPDATE agendamentos SET status='confirmado' WHERE id=?").run(id);
-    else if (acao === 'recusar')
-      db.prepare("UPDATE agendamentos SET status='recusado', motivo_cancelamento=? WHERE id=?").run(motivo || '', id);
-    else if (acao === 'concluir') db.prepare("UPDATE agendamentos SET status='concluido' WHERE id=?").run(id);
-    else if (acao === 'cancelar')
-      db.prepare("UPDATE agendamentos SET status='cancelado', motivo_cancelamento=? WHERE id=?").run(
-        motivo || 'Cancelado pela oficina',
-        id
-      );
-    else {
-      res.status(400).json({ error: 'Ação inválida' });
+    if (!(transicao.de as string[]).includes(check.status)) {
+      res.status(409).json({ error: 'Esta ação não está disponível na etapa atual do agendamento. Atualize a tela.' });
       return;
     }
+
+    const motivoTexto = typeof motivo === 'string' ? motivo.trim() : '';
+    const transaction = db.transaction(() => {
+      if (acao === 'iniciar') {
+        // Abre a OS: número sequencial da oficina e o serviço agendado como relato inicial e mão de obra.
+        db.prepare(
+          `UPDATE agendamentos SET status='em_andamento', iniciado_em=datetime('now','localtime'),
+             atualizado_em=datetime('now','localtime'),
+             numero_os=COALESCE(numero_os, (SELECT COALESCE(MAX(numero_os), 0) + 1 FROM agendamentos WHERE oficina_id=?)),
+             defeito_reclamado=COALESCE(defeito_reclamado, (SELECT nome FROM catalogo_servicos WHERE id=agendamentos.servico_id))
+           WHERE id=? AND status=?`
+        ).run(req.user!.id, id, check.status);
+        db.prepare(
+          `INSERT INTO agendamento_itens (agendamento_id, tipo, descricao, quantidade, unidade, valor_unitario)
+           SELECT a.id, 'mao_de_obra', cs.nome, 1, 'un', a.valor_estimado
+           FROM agendamentos a JOIN catalogo_servicos cs ON cs.id=a.servico_id
+           WHERE a.id=? AND NOT EXISTS (SELECT 1 FROM agendamento_itens WHERE agendamento_id=a.id AND tipo='mao_de_obra')`
+        ).run(id);
+      } else if (acao === 'concluir') {
+        db.prepare(
+          `UPDATE agendamentos SET status=?, concluido_em=datetime('now','localtime'),
+             atualizado_em=datetime('now','localtime') WHERE id=? AND status=?`
+        ).run(transicao.para, id, check.status);
+      } else if (acao === 'recusar' || acao === 'cancelar') {
+        db.prepare(
+          `UPDATE agendamentos SET status=?, motivo_cancelamento=?,
+             atualizado_em=datetime('now','localtime') WHERE id=? AND status=?`
+        ).run(transicao.para, motivoTexto || (acao === 'cancelar' ? 'Cancelado pela oficina' : ''), id, check.status);
+      } else {
+        db.prepare(
+          `UPDATE agendamentos SET status=?, atualizado_em=datetime('now','localtime') WHERE id=? AND status=?`
+        ).run(transicao.para, id, check.status);
+      }
+    });
+    transaction();
 
     // Criar notificação para o cliente
     const ag = db
@@ -153,6 +261,11 @@ router.post('/solicitacoes/:id/acao', (req: AuthRequest, res: Response) => {
           tipo: 'recusado',
           titulo: 'Agendamento recusado',
           mensagem: `${ag.nome_fantasia} recusou seu agendamento.${motivo ? ' Motivo: ' + motivo : ''}`,
+        },
+        iniciar: {
+          tipo: 'em_andamento',
+          titulo: 'Seu veículo está em atendimento 🔧',
+          mensagem: `${ag.nome_fantasia} recebeu seu veículo e iniciou o serviço.`,
         },
         concluir: {
           tipo: 'concluido',
@@ -177,7 +290,7 @@ router.post('/solicitacoes/:id/acao', (req: AuthRequest, res: Response) => {
       }
     }
 
-    res.json({ message: 'Status atualizado.' });
+    res.json({ message: 'Status atualizado.', status: transicao.para });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -402,6 +515,7 @@ router.get('/metricas/exportar', (req: AuthRequest, res: Response) => {
         `SELECT COUNT(*) AS total_agendamentos,
            SUM(CASE WHEN status='solicitado' THEN 1 ELSE 0 END) AS solicitados,
            SUM(CASE WHEN status='confirmado' THEN 1 ELSE 0 END) AS confirmados,
+           SUM(CASE WHEN status='em_andamento' THEN 1 ELSE 0 END) AS em_andamento,
            SUM(CASE WHEN status='concluido' THEN 1 ELSE 0 END) AS concluidos,
            SUM(CASE WHEN status='cancelado' THEN 1 ELSE 0 END) AS cancelados,
            SUM(CASE WHEN status='recusado' THEN 1 ELSE 0 END) AS recusados,
@@ -422,6 +536,7 @@ router.get('/metricas/exportar', (req: AuthRequest, res: Response) => {
       ['Agendamentos totais', totals.total_agendamentos, '', '', '', '', ''],
       ['Solicitados', totals.solicitados, '', '', '', '', ''],
       ['Confirmados', totals.confirmados, '', '', '', '', ''],
+      ['Em andamento', totals.em_andamento, '', '', '', '', ''],
       ['Concluídos', totals.concluidos, '', '', '', '', ''],
       ['Cancelados', totals.cancelados, '', '', '', '', ''],
       ['Recusados', totals.recusados, '', '', '', '', ''],
@@ -522,7 +637,7 @@ router.get('/metricas', (req: AuthRequest, res: Response) => {
       .prepare(
         `SELECT a.*, u.nome AS cliente_nome, cs.nome AS servico, v.placa
        FROM agendamentos a JOIN usuarios u ON u.id=a.cliente_id JOIN catalogo_servicos cs ON cs.id=a.servico_id JOIN veiculos v ON v.id=a.veiculo_id
-       WHERE a.oficina_id=? AND DATE(a.data_hora)=? AND a.status IN ('confirmado','solicitado')
+       WHERE a.oficina_id=? AND DATE(a.data_hora)=? AND a.status IN ('confirmado','solicitado','em_andamento')
        ORDER BY a.data_hora ASC`
       )
       .all(req.user!.id, hoje);
@@ -613,7 +728,7 @@ function addDays(date: string, days: number): string {
   return d.toISOString().split('T')[0];
 }
 
-// GET /api/oficina/agendamento/:id — detalhes de um agendamento
+// GET /api/oficina/agendamento/:id — detalhes de um agendamento e registro do atendimento
 router.get('/agendamento/:id', (req: AuthRequest, res: Response) => {
   try {
     const id = parseInt(req.params.id);
@@ -632,7 +747,237 @@ router.get('/agendamento/:id', (req: AuthRequest, res: Response) => {
       res.status(404).json({ error: 'Agendamento não encontrado' });
       return;
     }
-    res.json({ agendamento: ag });
+    res.json({ agendamento: ag, ...carregarRegistroAtendimento(ag.id) });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+function carregarRegistroAtendimento(agendamentoId: number) {
+  const fotos = db
+    .prepare('SELECT id, url, criado_em FROM agendamento_fotos WHERE agendamento_id=? ORDER BY id')
+    .all(agendamentoId);
+  const itens = (
+    db.prepare('SELECT * FROM agendamento_itens WHERE agendamento_id=? ORDER BY id').all(agendamentoId) as any[]
+  ).map((item) => ({ ...item, valor_total: valorTotalItem(item) }));
+  return { fotos, itens, totais: calcularTotaisAtendimento(itens) };
+}
+
+// O registro (fotos, textos e itens) só pode ser alterado com o atendimento em andamento.
+function buscarAtendimentoEditavel(req: AuthRequest, res: Response): { id: number } | null {
+  const atendimento = db
+    .prepare('SELECT id, status FROM agendamentos WHERE id=? AND oficina_id=?')
+    .get(parseInt(req.params.id), req.user!.id) as { id: number; status: string } | undefined;
+  if (!atendimento) {
+    res.status(404).json({ error: 'Agendamento não encontrado' });
+    return null;
+  }
+  if (atendimento.status !== 'em_andamento') {
+    res.status(409).json({ error: 'O registro só pode ser alterado enquanto o atendimento está em andamento.' });
+    return null;
+  }
+  return atendimento;
+}
+
+function removerArquivoFotoAtendimento(urlOuNome: string) {
+  const arquivo = path.join(fotosAtendimentoDir, path.basename(urlOuNome));
+  if (fs.existsSync(arquivo)) fs.unlinkSync(arquivo);
+}
+
+// PUT /api/oficina/agendamento/:id/registro — defeito reclamado e descrição dos serviços
+router.put('/agendamento/:id/registro', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const resultado = validarRegistroAtendimento(req.body);
+    if ('error' in resultado) {
+      res.status(400).json({ error: resultado.error });
+      return;
+    }
+    db.prepare(
+      "UPDATE agendamentos SET defeito_reclamado=?, descricao_servicos=?, atualizado_em=datetime('now','localtime') WHERE id=?"
+    ).run(resultado.dados.defeito_reclamado, resultado.dados.descricao_servicos, atendimento.id);
+    res.json({ message: 'Registro salvo.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/oficina/agendamento/:id/fotos — upload (multipart, campo "foto")
+router.post('/agendamento/:id/fotos', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const total = (
+      db.prepare('SELECT COUNT(*) as c FROM agendamento_fotos WHERE agendamento_id=?').get(atendimento.id) as any
+    ).c;
+    if (total >= LIMITE_FOTOS_ATENDIMENTO) {
+      res.status(400).json({ error: `Limite de ${LIMITE_FOTOS_ATENDIMENTO} fotos por atendimento atingido.` });
+      return;
+    }
+
+    uploadFotoAtendimento.single('foto')(req, res, (err) => {
+      if (err) {
+        const tamanhoExcedido = err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE';
+        res
+          .status(400)
+          .json({ error: tamanhoExcedido ? 'A foto deve ter no máximo 8 MB.' : err.message || 'Erro no upload' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Nenhuma imagem enviada' });
+        return;
+      }
+      try {
+        const url = `/uploads/atendimentos/${req.file.filename}`;
+        const result = db
+          .prepare('INSERT INTO agendamento_fotos (agendamento_id, url) VALUES (?, ?)')
+          .run(atendimento.id, url);
+        res.status(201).json({ foto: { id: Number(result.lastInsertRowid), url }, message: 'Foto adicionada.' });
+      } catch (e: any) {
+        removerArquivoFotoAtendimento(req.file.filename);
+        res.status(500).json({ error: e.message });
+      }
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/oficina/agendamento/:id/fotos/:fotoId
+router.delete('/agendamento/:id/fotos/:fotoId', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const foto = db
+      .prepare('SELECT id, url FROM agendamento_fotos WHERE id=? AND agendamento_id=?')
+      .get(parseInt(req.params.fotoId), atendimento.id) as { id: number; url: string } | undefined;
+    if (!foto) {
+      res.status(404).json({ error: 'Foto não encontrada.' });
+      return;
+    }
+    db.prepare('DELETE FROM agendamento_fotos WHERE id=?').run(foto.id);
+    removerArquivoFotoAtendimento(foto.url);
+    res.json({ message: 'Foto removida.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/oficina/agendamento/:id/itens — peça instalada/retirada, produto ou mão de obra
+router.post('/agendamento/:id/itens', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const resultado = validarItemAtendimento(req.body);
+    if ('error' in resultado) {
+      res.status(400).json({ error: resultado.error });
+      return;
+    }
+    const total = (
+      db.prepare('SELECT COUNT(*) as c FROM agendamento_itens WHERE agendamento_id=?').get(atendimento.id) as any
+    ).c;
+    if (total >= LIMITE_ITENS_ATENDIMENTO) {
+      res.status(400).json({ error: `Limite de ${LIMITE_ITENS_ATENDIMENTO} itens por atendimento atingido.` });
+      return;
+    }
+
+    const { tipo, codigo, descricao, quantidade, unidade, valor_unitario } = resultado.dados;
+    db.prepare(
+      'INSERT INTO agendamento_itens (agendamento_id, tipo, codigo, descricao, quantidade, unidade, valor_unitario) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(atendimento.id, tipo, codigo, descricao, quantidade, unidade, valor_unitario);
+    res.status(201).json({ message: 'Item adicionado.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/oficina/agendamento/:id/itens/:itemId
+router.put('/agendamento/:id/itens/:itemId', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const resultado = validarItemAtendimento(req.body);
+    if ('error' in resultado) {
+      res.status(400).json({ error: resultado.error });
+      return;
+    }
+
+    const { tipo, codigo, descricao, quantidade, unidade, valor_unitario } = resultado.dados;
+    const result = db
+      .prepare(
+        'UPDATE agendamento_itens SET tipo=?, codigo=?, descricao=?, quantidade=?, unidade=?, valor_unitario=? WHERE id=? AND agendamento_id=?'
+      )
+      .run(tipo, codigo, descricao, quantidade, unidade, valor_unitario, parseInt(req.params.itemId), atendimento.id);
+    if (!result.changes) {
+      res.status(404).json({ error: 'Item não encontrado.' });
+      return;
+    }
+    res.json({ message: 'Item atualizado.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/oficina/agendamento/:id/itens/:itemId
+router.delete('/agendamento/:id/itens/:itemId', (req: AuthRequest, res: Response) => {
+  try {
+    const atendimento = buscarAtendimentoEditavel(req, res);
+    if (!atendimento) return;
+    const result = db
+      .prepare('DELETE FROM agendamento_itens WHERE id=? AND agendamento_id=?')
+      .run(parseInt(req.params.itemId), atendimento.id);
+    if (!result.changes) {
+      res.status(404).json({ error: 'Item não encontrado.' });
+      return;
+    }
+    res.json({ message: 'Item removido.' });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/oficina/agendamento/:id/os — dados da ordem de serviço (liberada após a conclusão)
+router.get('/agendamento/:id/os', (req: AuthRequest, res: Response) => {
+  try {
+    const os = db
+      .prepare(
+        `SELECT a.id, a.status, a.numero_os, a.data_hora, a.iniciado_em, a.concluido_em,
+         a.defeito_reclamado, a.descricao_servicos, cs.nome AS servico,
+         u.nome AS cliente_nome, u.telefone AS cliente_telefone, u.email AS cliente_email, c.cpf AS cliente_cpf,
+         v.placa, v.marca, v.modelo, v.ano, v.tipo AS veiculo_tipo
+       FROM agendamentos a
+       JOIN usuarios u ON u.id=a.cliente_id
+       JOIN clientes c ON c.usuario_id=a.cliente_id
+       JOIN catalogo_servicos cs ON cs.id=a.servico_id
+       JOIN veiculos v ON v.id=a.veiculo_id
+       WHERE a.id=? AND a.oficina_id=?`
+      )
+      .get(parseInt(req.params.id), req.user!.id) as any;
+    if (!os) {
+      res.status(404).json({ error: 'Agendamento não encontrado' });
+      return;
+    }
+    if (os.status !== 'concluido' || !os.numero_os) {
+      res.status(409).json({
+        error:
+          os.status === 'concluido'
+            ? 'Este atendimento foi concluído antes da ordem de serviço existir no sistema.'
+            : 'A ordem de serviço fica disponível após a conclusão do atendimento.',
+      });
+      return;
+    }
+
+    const oficina = db
+      .prepare(
+        `SELECT o.nome_fantasia, o.razao_social, o.cnpj, o.logradouro, o.numero, o.bairro, o.cidade, o.uf, o.cep,
+         u.telefone, u.email
+       FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id WHERE o.usuario_id=?`
+      )
+      .get(req.user!.id);
+    const { itens, totais } = carregarRegistroAtendimento(os.id);
+    // A oficina recebe o CPF mascarado: identifica o cliente sem expor o documento completo.
+    res.json({ os: { ...os, cliente_cpf: mascararCpf(os.cliente_cpf) }, oficina, itens, totais });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

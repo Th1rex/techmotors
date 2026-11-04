@@ -50,11 +50,14 @@
 │  │  • UC27 - Visualizar agenda semanal                             │     │
 │  │  • UC28 - Ver detalhes de agendamento na agenda                 │     │
 │  │  • UC29 - Confirmar/recusar solicitações                        │     │
-│  │  • UC30 - Marcar serviço como concluído                         │     │
-│  │  • UC31 - Cancelar agendamento confirmado                       │     │
+│  │  • UC30 - Iniciar e concluir atendimento (quadro kanban)        │     │
+│  │  • UC31 - Cancelar agendamento confirmado ou em andamento       │     │
 │  │  • UC32 - Visualizar painel de métricas                         │     │
 │  │  • UC33 - Consultar histórico de atendimentos                   │     │
 │  │  • UC35 - Receber notificações                                  │     │
+│  │  • UC40 - Registrar atendimento (fotos, relato, peças, produtos │     │
+│  │           e mão de obra)                                        │     │
+│  │  • UC41 - Emitir ordem de serviço (OS) para impressão           │     │
 │  └─────────────────────────────────────────────────────────────────┘     │
 │                                                                           │
 │  ┌─────────────────────────────────────────────────────────────────┐     │
@@ -95,3 +98,29 @@
 | | 2. Clica no agendamento → vê detalhes |
 | | 3. Clica "Confirmar" ou "Recusar" (com motivo) |
 | **Pós-condição** | Status atualizado; cliente recebe notificação |
+
+### UC40 — Registrar Atendimento
+
+| Campo | Descrição |
+|-------|-----------|
+| **Ator** | Oficina |
+| **Pré-condição** | Agendamento confirmado e veículo na oficina |
+| **Fluxo Principal** | 1. No quadro de Solicitações, a oficina clica em "Iniciar atendimento" |
+| | 2. Sistema abre a OS (número sequencial da oficina), avisa o cliente e abre o registro |
+| | 3. Oficina fotografa o veículo e ajusta o defeito reclamado |
+| | 4. Lança peças instaladas/retiradas, produtos utilizados e mão de obra, e descreve os serviços |
+| | 5. Clica em "Concluir serviço" |
+| **Pós-condição** | Status "concluido"; registro travado para edição; OS liberada; cliente notificado |
+| **Fluxo Alternativo** | Atendimento cancelado → status "cancelado" com motivo; cliente notificado |
+| **Regra** | O cliente acompanha apenas o status; fotos, relato e itens são internos da oficina |
+
+### UC41 — Emitir Ordem de Serviço
+
+| Campo | Descrição |
+|-------|-----------|
+| **Ator** | Oficina |
+| **Pré-condição** | Atendimento concluído pelo fluxo do quadro |
+| **Fluxo Principal** | 1. Oficina clica em "Imprimir OS" no card ou no registro do atendimento |
+| | 2. Sistema monta a OS: dados da oficina, cliente (CPF mascarado), veículo, defeito reclamado, defeito constatado, peças/mão de obra e totais |
+| | 3. Oficina imprime as duas vias (cliente e oficina) com campos de assinatura |
+| **Pós-condição** | Documento descritivo entregue às duas partes (sem valor fiscal) |

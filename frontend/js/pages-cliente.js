@@ -624,7 +624,7 @@ async function renderClienteAgendamentos(el) {
   }
 
   // Group by status
-  const statusOrder = ['confirmado','solicitado','concluido','cancelado','recusado'];
+  const statusOrder = ['em_andamento','confirmado','solicitado','concluido','cancelado','recusado'];
   const grouped = {};
   data.agendamentos.forEach(a => { if(!grouped[a.status]) grouped[a.status]=[];  grouped[a.status].push(a); });
 
@@ -1073,6 +1073,7 @@ async function renderClienteNotificacoes(el) {
 
     const iconesTipo = {
       confirmado: { icon: 'bi-check-circle-fill', color: 'var(--tm-primary)' },
+      em_andamento: { icon: 'bi-wrench-adjustable-circle-fill', color: 'var(--tm-info)' },
       recusado: { icon: 'bi-x-circle-fill', color: 'var(--tm-danger)' },
       concluido: { icon: 'bi-trophy-fill', color: 'var(--tm-success)' },
       cancelado: { icon: 'bi-slash-circle-fill', color: 'var(--tm-gray-500)' },

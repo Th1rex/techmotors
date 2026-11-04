@@ -75,12 +75,32 @@
 │  servico_id (FK → catalogo_servicos.id)                       │
 │  data_hora                                                    │
 │  duracao_minutos                                              │
-│  status (solicitado|confirmado|concluido|cancelado|recusado)  │
+│  status (solicitado|confirmado|em_andamento|concluido|        │
+│          cancelado|recusado)                                  │
 │  motivo_cancelamento                                          │
 │  valor_estimado                                               │
+│  numero_os (sequencial por oficina, gerado ao iniciar)        │
+│  defeito_reclamado                                            │
+│  descricao_servicos (defeito constatado / serviços)           │
+│  iniciado_em, concluido_em                                    │
 │  criado_em, atualizado_em                                     │
 │  UNIQUE(oficina_id, data_hora)                                │
+│  UNIQUE(oficina_id, numero_os)                                │
 └───────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────┐       ┌──────────────────────────────────────┐
+│     AGENDAMENTO_FOTOS        │       │         AGENDAMENTO_ITENS            │
+├──────────────────────────────┤       ├──────────────────────────────────────┤
+│ *id (PK)                     │       │ *id (PK)                             │
+│  agendamento_id (FK)         │       │  agendamento_id (FK)                 │
+│  url                         │       │  tipo (peca_instalada|peca_retirada| │
+│  criado_em                   │       │        produto|mao_de_obra)          │
+└──────────────────────────────┘       │  codigo                              │
+                                       │  descricao                           │
+                                       │  quantidade, unidade                 │
+                                       │  valor_unitario                      │
+                                       │  criado_em                           │
+                                       └──────────────────────────────────────┘
 
 ┌──────────────────────────────┐       ┌──────────────────────────────┐
 │        AVALIACOES            │       │        FAVORITOS             │
@@ -124,6 +144,8 @@
 | oficinas | agendamentos | 1:N | Uma oficina recebe vários agendamentos |
 | veiculos | agendamentos | 1:N | Um veículo pode ter vários agendamentos |
 | agendamentos | avaliacoes | 1:1 | Cada agendamento tem no máximo 1 avaliação |
+| agendamentos | agendamento_fotos | 1:N | Fotos do veículo registradas pela oficina no atendimento |
+| agendamentos | agendamento_itens | 1:N | Peças instaladas/retiradas, produtos e mão de obra da OS |
 | clientes | favoritos | 1:N | Um cliente pode favoritar várias oficinas |
 | usuarios | notificacoes | 1:N | Um usuário recebe várias notificações |
 
@@ -135,3 +157,17 @@
 4. **Status controlado**: CHECK constraints garantem valores válidos
 5. **Cascata**: DELETE CASCADE em veículos — mantém integridade
 6. **Placa única**: veículos não podem ter placa duplicada no sistema
+7. **Número da OS por oficina**: `UNIQUE(oficina_id, numero_os)` — a numeração é sequencial dentro de cada oficina
+8. **Registro do atendimento**: fotos e itens são apagados em cascata junto com o agendamento; o tipo do item é controlado por CHECK
+
+## Fluxo de status do agendamento
+
+```
+solicitado ──aceitar──▶ confirmado ──iniciar──▶ em_andamento ──concluir──▶ concluido
+    │                       │                        │
+    └──recusar──▶ recusado  └──cancelar──┬───────────┘
+                                         ▼
+                                     cancelado
+```
+
+O cliente também pode cancelar enquanto o agendamento está `solicitado` ou `confirmado`. O registro do atendimento (fotos, relato, peças, produtos e mão de obra) só pode ser alterado com o status `em_andamento`. A migração `fluxo_atendimento_os` recria a tabela de agendamentos para incluir o novo status, preservando os dados existentes.

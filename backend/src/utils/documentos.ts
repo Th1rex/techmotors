@@ -75,6 +75,13 @@ export function normalizarCpf(valor: string): string {
   return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
 }
 
+// Mostra só os dígitos centrais, como nos documentos públicos (LGPD).
+export function mascararCpf(valor: string): string {
+  const cpf = somenteDigitos(valor);
+  if (cpf.length !== 11) return '';
+  return `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**`;
+}
+
 export function normalizarCnpj(valor: string): string {
   const cnpj = valor.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   return cnpj.replace(/(.{2})(.{3})(.{3})(.{4})(.{2})/, '$1.$2.$3/$4-$5');

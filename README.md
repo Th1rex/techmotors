@@ -31,7 +31,9 @@ Sistema web completo para agendamento de serviços automotivos, conectando clien
 
 ### Oficina
 - Agenda semanal visual com detalhes ao clicar
-- Confirmar/recusar/concluir agendamentos
+- Quadro kanban de solicitações: demanda → confirmados → em andamento → concluídos
+- Registro do atendimento: fotos do veículo, defeito reclamado/constatado, peças instaladas e retiradas, produtos e mão de obra
+- Ordem de serviço (OS) para impressão em duas vias, com assinaturas (documento sem valor fiscal)
 - Configuração de disponibilidade e bloqueios
 - Gerenciamento de serviços e preços
 - Painel de métricas (dashboard + receita + histórico)
@@ -152,7 +154,7 @@ techmotors/
 ├── frontend/
 │   ├── index.html               SPA (Single Page Application)
 │   ├── css/style.css            Design system
-│   ├── uploads/                 Fotos de perfil
+│   ├── uploads/                 Fotos de perfil e dos atendimentos
 │   └── js/
 │       ├── api.js               HTTP helper + utilitários
 │       ├── app.js               Router + navbar
@@ -169,7 +171,7 @@ techmotors/
 ## Documentação
 
 A pasta `docs/` contém documentação completa para o TCC:
-- **DER** — Diagrama de banco com 12 tabelas e relacionamentos
+- **DER** — Diagrama de banco com 14 tabelas e relacionamentos
 - **Casos de Uso** — 39 casos de uso por ator
 - **API REST** — Todas as rotas documentadas
 - **Telas** — Guia de 38 telas com credenciais

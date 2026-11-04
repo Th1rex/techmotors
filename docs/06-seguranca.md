@@ -32,7 +32,8 @@ A segurança da plataforma TechMotors foi projetada em múltiplas camadas, abran
 | Recurso | Cliente | Oficina | Admin |
 |---------|---------|---------|-------|
 | Agendamentos próprios | ✅ | ✅ | — |
-| Dados de outros clientes | ❌ | Apenas nome/tel do agendamento | ✅ |
+| Dados de outros clientes | ❌ | Nome, telefone e e-mail do agendamento; CPF mascarado na OS | ✅ |
+| Registro do atendimento (fotos, peças, OS) | ❌ (vê só o status) | ✅ (seus) | — |
 | Configurar serviços/agenda | ❌ | ✅ (seus) | — |
 | Aprovar oficinas | ❌ | ❌ | ✅ |
 | Bloquear usuários | ❌ | ❌ | ✅ |
@@ -89,6 +90,7 @@ Ao exceder o limite, retorna HTTP 429 com header `Retry-After`.
 | **Limite de tamanho** | Máximo 5MB por arquivo |
 | **Nome aleatório** | Arquivo renomeado com timestamp, impede directory traversal |
 | **Remoção do antigo** | Ao trocar foto, arquivo anterior é deletado do servidor |
+| **Fotos do atendimento** | Só a oficina dona do agendamento envia/remove, e apenas com o atendimento em andamento; nome aleatório (UUID), pois as fotos mostram a placa; até 8MB e 20 fotos por atendimento |
 
 ---
 
@@ -112,7 +114,7 @@ Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdel
 | Dado | Proteção |
 |------|----------|
 | Senhas | Hash bcrypt (irreversível) |
-| CPF/CNPJ | Armazenados no banco, acessíveis apenas pelo próprio usuário |
+| CPF/CNPJ | Armazenados no banco, acessíveis apenas pelo próprio usuário (na OS a oficina vê só o CPF mascarado, ex.: `***.982.247-**`) |
 | E-mail | Não exposto para outros usuários (exceto admin) |
 | Telefone | Visível apenas em contexto necessário (oficina vê do cliente no agendamento) |
 | Token JWT | Armazenado no localStorage, transmitido via header |

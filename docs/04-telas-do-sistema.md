@@ -46,8 +46,9 @@ Abaixo estão listadas todas as telas do sistema com instruções de como acess�
 | # | Tela | Rota | Descrição |
 |---|------|------|-----------|
 | 23 | Agenda Semanal | `#oficina-agenda` | Grade horária com agendamentos clicáveis |
-| 24 | Detalhes (modal) | Clicar em slot da agenda | Modal com info do cliente, serviço, veículo, ações |
-| 25 | Solicitações | `#oficina-solicitacoes` | Abas por status, confirmar/recusar/concluir |
+| 24 | Atendimento (modal) | Clicar em slot da agenda ou em um card do quadro | Cliente, veículo, serviço e ações; com o atendimento iniciado, registro de fotos, relato, peças, produtos e mão de obra |
+| 25 | Solicitações | `#oficina-solicitacoes` | Quadro kanban: Demanda → Confirmados → Em andamento → Concluídos, com recusadas/canceladas abaixo |
+| 26 | Ordem de Serviço | `#oficina-os?id=N` (após concluir um atendimento) | OS no formato de papel, impressa em duas vias com assinaturas |
 | 27 | Disponibilidade | `#oficina-disponibilidade` | Configuração de horários por dia da semana |
 | 28 | Bloqueios | `#oficina-bloqueios` | Criação de períodos bloqueados |
 | 29 | Serviços | `#oficina-servicos` | CRUD de serviços com preço e duração |
