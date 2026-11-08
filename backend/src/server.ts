@@ -5,6 +5,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 
 import { initDatabase } from './config/database';
+import { tratarErros } from './middleware/tratarErros';
 import authRoutes from './routes/auth';
 import clienteRoutes from './routes/cliente';
 import oficinaRoutes from './routes/oficina';
@@ -147,6 +148,9 @@ app.get('*', (req, res) => {
     res.status(404).json({ error: 'Rota não encontrada' });
   }
 });
+
+// Tratamento central de erros: precisa ficar depois de todas as rotas
+app.use(tratarErros);
 
 // Inicia o servidor apenas quando executado diretamente (não em testes)
 if (process.env.NODE_ENV !== 'test') {
