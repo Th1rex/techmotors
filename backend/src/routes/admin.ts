@@ -1,502 +1,152 @@
 import { Router, Response } from 'express';
 
-import db from '../config/database';
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
-import { gerarCsv, CsvValue } from '../utils/csv';
+import { capturarErros } from '../middleware/tratarErros';
+import * as adminService from '../services/admin.service';
 
 const router = Router();
 router.use(autenticar, exigirTipo('admin'));
 
 // GET /api/admin/metricas/exportar
-router.get('/metricas/exportar', (req: AuthRequest, res: Response) => {
-  try {
-    const totals = db
-      .prepare(
-        `SELECT
-           (SELECT COUNT(*) FROM usuarios WHERE tipo='cliente') AS total_clientes,
-           (SELECT COUNT(*) FROM oficinas WHERE status_aprovacao='aprovada') AS total_oficinas,
-           (SELECT COUNT(*) FROM oficinas WHERE status_aprovacao='pendente') AS pendentes,
-           (SELECT COUNT(*) FROM agendamentos) AS total_agendamentos,
-           (SELECT COUNT(*) FROM agendamentos WHERE status='concluido') AS concluidos,
-           (SELECT COUNT(*) FROM avaliacoes WHERE ocultada=0) AS total_avaliacoes,
-           (SELECT COALESCE(SUM(valor_estimado),0) FROM agendamentos WHERE status='concluido') AS receita_total`
-      )
-      .get() as Record<string, number>;
-    const taxaConclusao =
-      totals.total_agendamentos > 0 ? Math.round((totals.concluidos / totals.total_agendamentos) * 100) : 0;
-    const rows: CsvValue[][] = [
-      ['Indicador', 'Valor', '', '', '', '', '', ''],
-      ['Clientes', totals.total_clientes, '', '', '', '', '', ''],
-      ['Oficinas aprovadas', totals.total_oficinas, '', '', '', '', '', ''],
-      ['Oficinas pendentes', totals.pendentes, '', '', '', '', '', ''],
-      ['Agendamentos', totals.total_agendamentos, '', '', '', '', '', ''],
-      ['Agendamentos concluídos', totals.concluidos, '', '', '', '', '', ''],
-      ['Taxa de conclusão (%)', taxaConclusao, '', '', '', '', '', ''],
-      ['Avaliações visíveis', totals.total_avaliacoes, '', '', '', '', '', ''],
-      ['Receita total concluída (R$)', totals.receita_total, '', '', '', '', '', ''],
-      ['', '', '', '', '', '', '', ''],
-    ];
-
-    const monthly = db
-      .prepare(
-        `SELECT substr(data_hora,1,7) AS mes, COUNT(*) AS total,
-           SUM(CASE WHEN status='concluido' THEN 1 ELSE 0 END) AS concluidos,
-           COALESCE(SUM(CASE WHEN status='concluido' THEN valor_estimado ELSE 0 END),0) AS receita
-         FROM agendamentos
-         GROUP BY substr(data_hora,1,7)
-         ORDER BY mes`
-      )
-      .all() as Array<{ mes: string; total: number; concluidos: number; receita: number }>;
-    rows.push(['Resumo mensal', '', '', '', '', '', '', '']);
-    for (const month of monthly) {
-      rows.push([month.mes, month.total, month.concluidos, month.receita, '', '', '', '']);
-    }
-
-    const workshops = db
-      .prepare(
-        `SELECT o.nome_fantasia, o.cidade, o.uf, o.nota_media, o.total_avaliacoes,
-           u.status AS status_conta, o.status_aprovacao,
-           COUNT(DISTINCT a.id) AS agendamentos
-         FROM oficinas o
-         JOIN usuarios u ON u.id=o.usuario_id
-         LEFT JOIN agendamentos a ON a.oficina_id=o.usuario_id
-         GROUP BY o.usuario_id
-         ORDER BY o.nota_media DESC, o.total_avaliacoes DESC`
-      )
-      .all() as Array<{
-      nome_fantasia: string;
-      cidade: string | null;
-      uf: string | null;
-      nota_media: number;
-      total_avaliacoes: number;
-      status_conta: string;
-      status_aprovacao: string;
-      agendamentos: number;
-    }>;
-    rows.push(['Oficinas', '', '', '', '', '', '', '']);
-    for (const workshop of workshops) {
-      rows.push([
-        workshop.nome_fantasia,
-        workshop.cidade,
-        workshop.uf,
-        workshop.nota_media,
-        workshop.total_avaliacoes,
-        workshop.status_conta,
-        workshop.status_aprovacao,
-        workshop.agendamentos,
-      ]);
-    }
-
-    const appointments = db
-      .prepare(
-        `SELECT a.data_hora, u.nome AS cliente, o.nome_fantasia, cs.nome AS servico,
-           a.status, a.duracao_minutos, a.valor_estimado
-         FROM agendamentos a
-         JOIN usuarios u ON u.id=a.cliente_id
-         JOIN oficinas o ON o.usuario_id=a.oficina_id
-         JOIN catalogo_servicos cs ON cs.id=a.servico_id
-         ORDER BY a.data_hora DESC`
-      )
-      .all() as Array<{
-      data_hora: string;
-      cliente: string;
-      nome_fantasia: string;
-      servico: string;
-      status: string;
-      duracao_minutos: number;
-      valor_estimado: number | null;
-    }>;
-    rows.push(['Agendamentos', '', '', '', '', '', '', '']);
-    for (const appointment of appointments) {
-      rows.push([
-        appointment.data_hora,
-        appointment.cliente,
-        appointment.nome_fantasia,
-        appointment.servico,
-        appointment.status,
-        appointment.duracao_minutos,
-        appointment.valor_estimado,
-        '',
-      ]);
-    }
-
-    const csv = gerarCsv(
-      [
-        'Indicador / Data',
-        'Valor / Agendamentos',
-        'Concluídos',
-        'Receita / Nota',
-        'Avaliações',
-        'Status da conta',
-        'Status de aprovação',
-        'Agendamentos',
-      ],
-      rows
-    );
+router.get(
+  '/metricas/exportar',
+  capturarErros((_req: AuthRequest, res: Response) => {
+    const csv = adminService.gerarCsvMetricas();
     res
       .status(200)
       .setHeader('Content-Type', 'text/csv; charset=utf-8')
       .setHeader('Content-Disposition', 'attachment; filename="techmotors-metricas-admin.csv"')
       .send(`\uFEFF${csv}`);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // GET /api/admin/dashboard
-router.get('/dashboard', (req: AuthRequest, res: Response) => {
-  try {
-    const total_clientes = (db.prepare("SELECT COUNT(*) as c FROM usuarios WHERE tipo='cliente'").get() as any).c;
-    const total_oficinas = (
-      db.prepare("SELECT COUNT(*) as c FROM oficinas WHERE status_aprovacao='aprovada'").get() as any
-    ).c;
-    const pendentes = (db.prepare("SELECT COUNT(*) as c FROM oficinas WHERE status_aprovacao='pendente'").get() as any)
-      .c;
-    const total_agendamentos = (db.prepare('SELECT COUNT(*) as c FROM agendamentos').get() as any).c;
-    const concluidos = (db.prepare("SELECT COUNT(*) as c FROM agendamentos WHERE status='concluido'").get() as any).c;
-    const total_avaliacoes = (db.prepare('SELECT COUNT(*) as c FROM avaliacoes WHERE ocultada=0').get() as any).c;
-    const receita_total = (
-      db.prepare("SELECT COALESCE(SUM(valor_estimado),0) as t FROM agendamentos WHERE status='concluido'").get() as any
-    ).t;
-
-    // Taxa de conclusão
-    const taxa_conclusao = total_agendamentos > 0 ? Math.round((concluidos / total_agendamentos) * 100) : 0;
-
-    // Agendamentos por mês (últimos 6 meses)
-    const por_mes = db
-      .prepare(
-        `SELECT substr(data_hora,1,7) as mes, COUNT(*) as total,
-       SUM(CASE WHEN status='concluido' THEN 1 ELSE 0 END) as concluidos
-       FROM agendamentos
-       GROUP BY substr(data_hora,1,7)
-       ORDER BY mes DESC LIMIT 6`
-      )
-      .all();
-
-    // Top oficinas por nota
-    const top_oficinas = db
-      .prepare(
-        `SELECT o.nome_fantasia, o.nota_media, o.total_avaliacoes
-       FROM oficinas o WHERE o.status_aprovacao='aprovada' AND o.total_avaliacoes > 0
-       ORDER BY o.nota_media DESC LIMIT 5`
-      )
-      .all();
-
-    const recentes = db
-      .prepare(
-        `SELECT a.*, u.nome AS cliente, o.nome_fantasia, cs.nome AS servico
-       FROM agendamentos a JOIN usuarios u ON u.id=a.cliente_id
-       JOIN oficinas o ON o.usuario_id=a.oficina_id
-       JOIN catalogo_servicos cs ON cs.id=a.servico_id
-       ORDER BY a.criado_em DESC LIMIT 10`
-      )
-      .all();
-
-    res.json({
-      total_clientes,
-      total_oficinas,
-      pendentes,
-      total_agendamentos,
-      concluidos,
-      total_avaliacoes,
-      receita_total,
-      taxa_conclusao,
-      por_mes,
-      top_oficinas,
-      recentes,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/dashboard',
+  capturarErros((_req: AuthRequest, res: Response) => {
+    res.json(adminService.carregarDashboard());
+  })
+);
 
 // GET /api/admin/pendentes
-router.get('/pendentes', (req: AuthRequest, res: Response) => {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT o.*, u.nome, u.email, u.telefone, u.criado_em
-       FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-       WHERE o.status_aprovacao='pendente' ORDER BY u.criado_em`
-      )
-      .all();
-    res.json({ pendentes: rows });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/pendentes',
+  capturarErros((_req: AuthRequest, res: Response) => {
+    res.json({ pendentes: adminService.listarOficinasPendentes() });
+  })
+);
 
 // GET /api/admin/oficina/:id
-router.get('/oficina/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const oficina = db
-      .prepare(
-        `SELECT o.*, u.nome, u.email, u.telefone, u.criado_em, u.status
-       FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id WHERE o.usuario_id=?`
-      )
-      .get(id);
-    if (!oficina) {
-      res.status(404).json({ error: 'Oficina não encontrada' });
-      return;
-    }
-    const servicos = db
-      .prepare(
-        `SELECT os.*, cs.nome FROM oficina_servicos os JOIN catalogo_servicos cs ON cs.id=os.servico_id WHERE os.oficina_id=?`
-      )
-      .all(id);
-    res.json({ oficina, servicos });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/oficina/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(adminService.buscarOficina(parseInt(req.params.id)));
+  })
+);
 
 // POST /api/admin/aprovar/:id
-router.post('/aprovar/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
-    db.prepare("UPDATE oficinas SET status_aprovacao='aprovada', aprovado_por=?, aprovado_em=? WHERE usuario_id=?").run(
-      req.user!.id,
-      now,
-      id
-    );
-    db.prepare("UPDATE usuarios SET status='ativo' WHERE id=?").run(id);
+router.post(
+  '/aprovar/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.aprovarOficina(req.user!.id, parseInt(req.params.id));
     res.json({ message: 'Oficina aprovada!' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // POST /api/admin/rejeitar/:id
-router.post('/rejeitar/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const { motivo } = req.body;
-    db.prepare("UPDATE oficinas SET status_aprovacao='rejeitada', motivo_rejeicao=? WHERE usuario_id=?").run(
-      motivo || '',
-      id
-    );
+router.post(
+  '/rejeitar/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.rejeitarOficina(parseInt(req.params.id), req.body.motivo);
     res.json({ message: 'Oficina rejeitada.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // GET /api/admin/usuarios
-router.get('/usuarios', (req: AuthRequest, res: Response) => {
-  try {
-    const tipo = req.query.tipo as string;
-    const busca = req.query.busca as string;
-    const status = req.query.status as string;
-    let sql = "SELECT * FROM usuarios WHERE tipo<>'admin'";
-    const params: any[] = [];
-    if (tipo) {
-      sql += ' AND tipo=?';
-      params.push(tipo);
-    }
-    if (status) {
-      sql += ' AND status=?';
-      params.push(status);
-    }
-    if (busca) {
-      sql += ' AND (nome LIKE ? OR email LIKE ?)';
-      params.push(`%${busca}%`, `%${busca}%`);
-    }
-    sql += ' ORDER BY criado_em DESC';
-    const rows = db.prepare(sql).all(...params);
-    res.json({ usuarios: rows });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/usuarios',
+  capturarErros((req: AuthRequest, res: Response) => {
+    const usuarios = adminService.listarUsuarios({
+      tipo: req.query.tipo as string,
+      busca: req.query.busca as string,
+      status: req.query.status as string,
+    });
+    res.json({ usuarios });
+  })
+);
 
 // GET /api/admin/usuario/:id — detalhes completos de um usuário
-router.get('/usuario/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const user = db.prepare('SELECT * FROM usuarios WHERE id=?').get(id) as any;
-    if (!user) {
-      res.status(404).json({ error: 'Usuário não encontrado' });
-      return;
-    }
-
-    const extra: any = {};
-    if (user.tipo === 'cliente') {
-      extra.cpf = (db.prepare('SELECT cpf FROM clientes WHERE usuario_id=?').get(id) as any)?.cpf;
-      extra.veiculos = db.prepare('SELECT * FROM veiculos WHERE cliente_id=?').all(id);
-      extra.agendamentos = db
-        .prepare(
-          `SELECT a.*, o.nome_fantasia, cs.nome AS servico FROM agendamentos a
-         JOIN oficinas o ON o.usuario_id=a.oficina_id JOIN catalogo_servicos cs ON cs.id=a.servico_id
-         WHERE a.cliente_id=? ORDER BY a.data_hora DESC LIMIT 20`
-        )
-        .all(id);
-      extra.avaliacoes = db
-        .prepare(
-          `SELECT av.*, o.nome_fantasia FROM avaliacoes av JOIN oficinas o ON o.usuario_id=av.oficina_id WHERE av.cliente_id=?`
-        )
-        .all(id);
-    } else if (user.tipo === 'oficina') {
-      extra.oficina = db.prepare('SELECT * FROM oficinas WHERE usuario_id=?').get(id);
-      extra.servicos = db
-        .prepare(
-          `SELECT os.*, cs.nome, cs.categoria FROM oficina_servicos os JOIN catalogo_servicos cs ON cs.id=os.servico_id WHERE os.oficina_id=?`
-        )
-        .all(id);
-      extra.agendamentos = db
-        .prepare(
-          `SELECT a.*, u.nome AS cliente_nome, cs.nome AS servico FROM agendamentos a
-         JOIN usuarios u ON u.id=a.cliente_id JOIN catalogo_servicos cs ON cs.id=a.servico_id
-         WHERE a.oficina_id=? ORDER BY a.data_hora DESC LIMIT 20`
-        )
-        .all(id);
-      extra.avaliacoes = db
-        .prepare(
-          `SELECT av.*, u.nome AS cliente_nome FROM avaliacoes av JOIN usuarios u ON u.id=av.cliente_id WHERE av.oficina_id=?`
-        )
-        .all(id);
-    }
-
-    res.json({ user, extra });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/usuario/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(adminService.buscarUsuario(parseInt(req.params.id)));
+  })
+);
 
 // ─── RANKING DE OFICINAS ────────────────────────────
 
 // GET /api/admin/ranking
-router.get('/ranking', (req: AuthRequest, res: Response) => {
-  try {
-    const por_nota = db
-      .prepare(
-        `SELECT o.usuario_id, o.nome_fantasia, o.nota_media, o.total_avaliacoes, o.cidade, o.uf
-       FROM oficinas o WHERE o.status_aprovacao='aprovada'
-       ORDER BY o.nota_media DESC, o.total_avaliacoes DESC`
-      )
-      .all();
-
-    const por_volume = db
-      .prepare(
-        `SELECT o.usuario_id, o.nome_fantasia, COUNT(a.id) as total_agendamentos,
-       SUM(CASE WHEN a.status='concluido' THEN 1 ELSE 0 END) as concluidos,
-       COALESCE(SUM(CASE WHEN a.status='concluido' THEN a.valor_estimado ELSE 0 END), 0) as receita
-       FROM oficinas o LEFT JOIN agendamentos a ON a.oficina_id=o.usuario_id
-       WHERE o.status_aprovacao='aprovada'
-       GROUP BY o.usuario_id
-       ORDER BY total_agendamentos DESC`
-      )
-      .all();
-
-    res.json({ por_nota, por_volume });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/ranking',
+  capturarErros((_req: AuthRequest, res: Response) => {
+    res.json(adminService.carregarRanking());
+  })
+);
 
 // ─── MODERAÇÃO DE AVALIAÇÕES ────────────────────────
 
 // GET /api/admin/avaliacoes
-router.get('/avaliacoes', (req: AuthRequest, res: Response) => {
-  try {
-    const avaliacoes = db
-      .prepare(
-        `SELECT av.*, u_cli.nome AS cliente_nome, o.nome_fantasia
-       FROM avaliacoes av
-       JOIN usuarios u_cli ON u_cli.id=av.cliente_id
-       JOIN oficinas o ON o.usuario_id=av.oficina_id
-       ORDER BY av.criado_em DESC`
-      )
-      .all();
-    res.json({ avaliacoes });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/avaliacoes',
+  capturarErros((_req: AuthRequest, res: Response) => {
+    res.json({ avaliacoes: adminService.listarAvaliacoes() });
+  })
+);
 
 // POST /api/admin/avaliacoes/:id/ocultar
-router.post('/avaliacoes/:id/ocultar', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    db.prepare('UPDATE avaliacoes SET ocultada=1 WHERE id=?').run(id);
-    // Recalcular nota da oficina
-    const av = db.prepare('SELECT oficina_id FROM avaliacoes WHERE id=?').get(id) as any;
-    if (av) {
-      db.prepare(
-        `UPDATE oficinas SET
-        nota_media=(SELECT AVG(qtd_estrelas) FROM avaliacoes WHERE oficina_id=? AND ocultada=0),
-        total_avaliacoes=(SELECT COUNT(*) FROM avaliacoes WHERE oficina_id=? AND ocultada=0)
-        WHERE usuario_id=?`
-      ).run(av.oficina_id, av.oficina_id, av.oficina_id);
-    }
+router.post(
+  '/avaliacoes/:id/ocultar',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.ocultarAvaliacao(parseInt(req.params.id));
     res.json({ message: 'Avaliação ocultada.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // POST /api/admin/avaliacoes/:id/restaurar
-router.post('/avaliacoes/:id/restaurar', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    db.prepare('UPDATE avaliacoes SET ocultada=0 WHERE id=?').run(id);
-    const av = db.prepare('SELECT oficina_id FROM avaliacoes WHERE id=?').get(id) as any;
-    if (av) {
-      db.prepare(
-        `UPDATE oficinas SET
-        nota_media=(SELECT AVG(qtd_estrelas) FROM avaliacoes WHERE oficina_id=? AND ocultada=0),
-        total_avaliacoes=(SELECT COUNT(*) FROM avaliacoes WHERE oficina_id=? AND ocultada=0)
-        WHERE usuario_id=?`
-      ).run(av.oficina_id, av.oficina_id, av.oficina_id);
-    }
+router.post(
+  '/avaliacoes/:id/restaurar',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.restaurarAvaliacao(parseInt(req.params.id));
     res.json({ message: 'Avaliação restaurada.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // PUT /api/admin/usuarios/:id/status
-router.put('/usuarios/:id/status', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const { status } = req.body;
-    if (!['ativo', 'inativo', 'bloqueado'].includes(status)) {
-      res.status(400).json({ error: 'Status inválido' });
-      return;
-    }
-    db.prepare('UPDATE usuarios SET status=? WHERE id=?').run(status, id);
+router.put(
+  '/usuarios/:id/status',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.alterarStatusUsuario(parseInt(req.params.id), req.body.status);
     res.json({ message: 'Status atualizado.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // ─── NOTIFICAÇÕES DO ADMIN ──────────────────────────
 
 // GET /api/admin/notificacoes
-router.get('/notificacoes', (req: AuthRequest, res: Response) => {
-  try {
-    const notificacoes = db
-      .prepare('SELECT * FROM notificacoes WHERE usuario_id=? ORDER BY criado_em DESC LIMIT 50')
-      .all(req.user!.id);
-    const nao_lidas = (
-      db.prepare('SELECT COUNT(*) as total FROM notificacoes WHERE usuario_id=? AND lida=0').get(req.user!.id) as any
-    ).total;
-    res.json({ notificacoes, nao_lidas });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/notificacoes',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(adminService.listarNotificacoes(req.user!.id));
+  })
+);
 
 // POST /api/admin/notificacoes/ler
-router.post('/notificacoes/ler', (req: AuthRequest, res: Response) => {
-  try {
-    db.prepare('UPDATE notificacoes SET lida=1 WHERE usuario_id=?').run(req.user!.id);
+router.post(
+  '/notificacoes/ler',
+  capturarErros((req: AuthRequest, res: Response) => {
+    adminService.marcarTodasComoLidas(req.user!.id);
     res.json({ message: 'OK' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 export default router;
