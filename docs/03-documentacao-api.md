@@ -134,10 +134,14 @@ Content-Type: application/json
 | 201 | Criado com sucesso |
 | 400 | Dados inválidos / erro de validação |
 | 401 | Não autenticado (token ausente/expirado) |
-| 403 | Acesso negado (tipo de usuário sem permissão) |
+| 403 | Acesso negado (tipo de usuário sem permissão, oficina ainda não aprovada, alteração de status de conta de administrador) |
 | 404 | Recurso não encontrado |
-| 409 | Conflito (ex: horário já ocupado, ação fora da etapa do atendimento) |
-| 500 | Erro interno do servidor |
+| 409 | Conflito (ex: horário já ocupado, registro duplicado — CPF, CNPJ, avaliação —, ação fora da etapa do atendimento) |
+| 422 | Pedido recusado pela regra de negócio (ex: horário fora da agenda da oficina, em data bloqueada ou já passado; datas de bloqueio inválidas) |
+| 500 | Erro interno do servidor (mensagem genérica; o detalhe do erro fica só no log do servidor) |
+
+Todas as respostas de erro têm o formato `{ "error": "mensagem" }`. Exceções: o 400 do cadastro traz também
+`errors` (lista de mensagens) e o 403 da oficina não aprovada traz `status_aprovacao` e `motivo_rejeicao`.
 
 ---
 
