@@ -122,6 +122,10 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
 
   garantirOficinaVisivel(oficina_id);
 
+  // O veículo precisa pertencer ao cliente que está agendando.
+  const veiculo = db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(veiculo_id, clienteId);
+  if (!veiculo) throw new AppError(404, 'Veículo não encontrado.');
+
   const placeholders = servico_ids.map(() => '?').join(',');
   const totals = db
     .prepare(

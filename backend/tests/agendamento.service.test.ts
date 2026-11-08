@@ -97,6 +97,21 @@ describe('agendar', () => {
     expect(erro.status).toBe(404);
   });
 
+  it('recusa veículo de outro cliente', () => {
+    const data = dataDaqui(9);
+    const veiculoDaMaria = 3; // seed: veículo do cliente 3
+    const erro = erroDe(() =>
+      agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00', { veiculo_id: veiculoDaMaria }))
+    );
+    expect(erro).toBeInstanceOf(AppError);
+    expect(erro.status).toBe(404);
+    expect(erro.message).toBe('Veículo não encontrado.');
+    const agendamentosComVeiculoAlheio = db
+      .prepare('SELECT COUNT(*) AS c FROM agendamentos WHERE veiculo_id=? AND cliente_id=?')
+      .get(veiculoDaMaria, CLIENTE).c;
+    expect(agendamentosComVeiculoAlheio).toBe(0);
+  });
+
   it('recusa com 422 horário fora da disponibilidade da oficina', () => {
     const data = dataDaqui(6);
     for (const hora of ['07:00', '18:00', '10:30']) {
