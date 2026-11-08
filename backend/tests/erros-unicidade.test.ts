@@ -180,3 +180,61 @@ describe('pela API: oficina', () => {
     expect(res.text.startsWith('\uFEFF"Indicador / Data"')).toBe(true);
   });
 });
+
+describe('pela API: auth', () => {
+  const cadastroCliente = {
+    nome: 'Ana Teste',
+    senha: 'Senha@123',
+    senha2: 'Senha@123',
+    tipo: 'cliente',
+    aceite: true,
+    cpf: '529.982.247-25',
+  };
+
+  it('login devolve token e os dados do usuário', async () => {
+    const res = await request(app).post('/api/auth/login').send({ email: 'joao@email.com', senha: 'Senha@123' });
+    expect(res.status).toBe(200);
+    expect(res.body.token).toBeTruthy();
+    expect(res.body.user).toEqual({
+      id: 2,
+      nome: 'João Silva',
+      email: 'joao@email.com',
+      tipo: 'cliente',
+      status: 'ativo',
+      foto_url: null,
+    });
+
+    const errada = await request(app).post('/api/auth/login').send({ email: 'joao@email.com', senha: 'errada' });
+    expect(errada.status).toBe(401);
+    expect(errada.body).toEqual({ error: 'E-mail ou senha inválidos' });
+  });
+
+  it('cadastro inválido continua devolvendo a lista "errors"', async () => {
+    const res = await request(app).post('/api/auth/cadastro').send({ tipo: 'cliente', email: 'x' });
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(expect.arrayContaining(['Nome obrigatório.', 'E-mail inválido.', 'CPF inválido.']));
+  });
+
+  it('CPF já cadastrado responde 409 sem expor o SQL', async () => {
+    const primeiro = await request(app)
+      .post('/api/auth/cadastro')
+      .send({ ...cadastroCliente, email: 'ana@teste.com' });
+    expect(primeiro.status).toBe(201);
+    expect(primeiro.body.user).toMatchObject({ nome: 'Ana Teste', tipo: 'cliente', status: 'ativo' });
+
+    const repetido = await request(app)
+      .post('/api/auth/cadastro')
+      .send({ ...cadastroCliente, email: 'ana.outra@teste.com' });
+    expect(repetido.status).toBe(409);
+    expect(repetido.body).toEqual({ error: 'CPF já cadastrado.' });
+    semDetalhesDoBanco(repetido.text);
+  });
+
+  it('e-mail já cadastrado continua respondendo 400 pela verificação prévia', async () => {
+    const res = await request(app)
+      .post('/api/auth/cadastro')
+      .send({ ...cadastroCliente, email: 'joao@email.com', cpf: '111.444.777-35' });
+    expect(res.status).toBe(400);
+    expect(res.body.errors).toEqual(['E-mail já cadastrado.']);
+  });
+});
