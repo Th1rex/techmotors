@@ -1,6 +1,7 @@
 import db from '../config/database';
 import { AppError } from '../errors/AppError';
 import { gerarCsv, CsvValue } from '../utils/csv';
+import { hoje, mesAtual } from '../utils/datas';
 
 // Regras da oficina: aprovação, perfil, serviços próprios, disponibilidade semanal,
 // bloqueios de datas, métricas (painel e CSV) e notificações.
@@ -267,10 +268,7 @@ export function gerarCsvMetricas(oficinaId: number): string {
            SUM(CASE WHEN substr(data_hora,1,7)=? THEN 1 ELSE 0 END) AS agendamentos_mes
          FROM agendamentos WHERE oficina_id=?`
     )
-    .get(new Date().toISOString().substring(0, 7), new Date().toISOString().substring(0, 7), oficinaId) as Record<
-    string,
-    number | null
-  >;
+    .get(mesAtual(), mesAtual(), oficinaId) as Record<string, number | null>;
   const workshop = db
     .prepare('SELECT nota_media, total_avaliacoes FROM oficinas WHERE usuario_id=?')
     .get(oficinaId) as { nota_media: number; total_avaliacoes: number };
@@ -351,22 +349,20 @@ export function calcularMetricas(oficinaId: number) {
   const oficina = db
     .prepare('SELECT nota_media, total_avaliacoes FROM oficinas WHERE usuario_id=?')
     .get(oficinaId) as any;
-  const mesAtual = new Date().toISOString().substring(0, 7); // YYYY-MM
   const mes = (
     db
       .prepare(`SELECT COUNT(*) as c FROM agendamentos WHERE oficina_id=? AND substr(data_hora,1,7)=?`)
-      .get(oficinaId, mesAtual) as any
+      .get(oficinaId, mesAtual()) as any
   ).c;
   const receitaMes = (
     db
       .prepare(
         `SELECT COALESCE(SUM(valor_estimado),0) as total FROM agendamentos WHERE oficina_id=? AND status='concluido' AND substr(data_hora,1,7)=?`
       )
-      .get(oficinaId, mesAtual) as any
+      .get(oficinaId, mesAtual()) as any
   ).total;
 
-  // Agendamentos de hoje
-  const hoje = new Date().toISOString().split('T')[0];
+  // Agendamentos de hoje (fuso de Brasília)
   const agendamentosHoje = db
     .prepare(
       `SELECT a.*, u.nome AS cliente_nome, cs.nome AS servico, v.placa
@@ -374,7 +370,7 @@ export function calcularMetricas(oficinaId: number) {
        WHERE a.oficina_id=? AND DATE(a.data_hora)=? AND a.status IN ('confirmado','solicitado','em_andamento')
        ORDER BY a.data_hora ASC`
     )
-    .all(oficinaId, hoje);
+    .all(oficinaId, hoje());
 
   // Pendentes
   const pendentes = (

@@ -10,6 +10,7 @@ import {
   validarRegistroAtendimento,
   valorTotalItem,
 } from '../utils/atendimento';
+import { segundaFeiraDaSemana, somarDias } from '../utils/datas';
 import { mascararCpf } from '../utils/documentos';
 
 // Regras do agendamento: horários livres, solicitação e cancelamento pelo cliente,
@@ -250,22 +251,10 @@ export function buscarComprovante(clienteId: number, agendamentoId: number) {
 
 // ─── OFICINA: AGENDA E QUADRO ───────────────────────
 
-function segundaFeiraAtual(): string {
-  const d = new Date();
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  return new Date(d.setDate(diff)).toISOString().split('T')[0];
-}
-
-function somarDias(date: string, days: number): string {
-  const d = new Date(date + 'T12:00:00');
-  d.setDate(d.getDate() + days);
-  return d.toISOString().split('T')[0];
-}
-
 // Agenda semanal (segunda a domingo) sem os agendamentos cancelados ou recusados.
+// Sem início informado, usa a semana atual no fuso de Brasília.
 export function listarAgendaDaSemana(oficinaId: number, inicioInformado?: string) {
-  const inicio = inicioInformado || segundaFeiraAtual();
+  const inicio = inicioInformado || segundaFeiraDaSemana();
   const fim = somarDias(inicio, 6);
   const agendamentos = db
     .prepare(
