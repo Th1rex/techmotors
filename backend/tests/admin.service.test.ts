@@ -41,6 +41,32 @@ describe('aprovação de oficinas', () => {
     ).toEqual({ status_aprovacao: 'aprovada', aprovado_por: ADMIN });
     expect(db.prepare('SELECT status FROM usuarios WHERE id=?').get(OFICINA_PENDENTE).status).toBe('ativo');
   });
+
+  it('aprovar ou rejeitar oficina inexistente responde 404', () => {
+    for (const acao of [
+      () => adminService.aprovarOficina(ADMIN, 999),
+      () => adminService.rejeitarOficina(999, 'Documentação incompleta'),
+    ]) {
+      const erro = erroDe(acao);
+      expect(erro).toBeInstanceOf(AppError);
+      expect(erro.status).toBe(404);
+    }
+  });
+
+  it('aprovar o id de um cliente não reativa a conta dele', () => {
+    db.prepare("UPDATE usuarios SET status='bloqueado' WHERE id=4").run(); // cliente do seed
+    expect(erroDe(() => adminService.aprovarOficina(ADMIN, 4)).status).toBe(404);
+    expect(db.prepare('SELECT status FROM usuarios WHERE id=4').get().status).toBe('bloqueado');
+    db.prepare("UPDATE usuarios SET status='ativo' WHERE id=4").run();
+  });
+
+  it('rejeitar grava o motivo', () => {
+    adminService.rejeitarOficina(9, 'CNPJ não confere'); // Oficina Taguá (seed, pendente)
+    expect(db.prepare('SELECT status_aprovacao, motivo_rejeicao FROM oficinas WHERE usuario_id=9').get()).toEqual({
+      status_aprovacao: 'rejeitada',
+      motivo_rejeicao: 'CNPJ não confere',
+    });
+  });
 });
 
 describe('moderação de avaliações', () => {

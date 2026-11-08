@@ -235,19 +235,19 @@ export function buscarOficina(oficinaId: number) {
 // Aprovar registra quem aprovou e quando, e ativa a conta da oficina.
 export function aprovarOficina(adminId: number, oficinaId: number): void {
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
-  db.prepare("UPDATE oficinas SET status_aprovacao='aprovada', aprovado_por=?, aprovado_em=? WHERE usuario_id=?").run(
-    adminId,
-    now,
-    oficinaId
-  );
+  const resultado = db
+    .prepare("UPDATE oficinas SET status_aprovacao='aprovada', aprovado_por=?, aprovado_em=? WHERE usuario_id=?")
+    .run(adminId, now, oficinaId);
+  // Sem oficina com esse id, a conta não pode ser ativada (seria a de outro usuário).
+  if (resultado.changes === 0) throw new AppError(404, 'Oficina não encontrada');
   db.prepare("UPDATE usuarios SET status='ativo' WHERE id=?").run(oficinaId);
 }
 
 export function rejeitarOficina(oficinaId: number, motivo?: string): void {
-  db.prepare("UPDATE oficinas SET status_aprovacao='rejeitada', motivo_rejeicao=? WHERE usuario_id=?").run(
-    motivo || '',
-    oficinaId
-  );
+  const resultado = db
+    .prepare("UPDATE oficinas SET status_aprovacao='rejeitada', motivo_rejeicao=? WHERE usuario_id=?")
+    .run(motivo || '', oficinaId);
+  if (resultado.changes === 0) throw new AppError(404, 'Oficina não encontrada');
 }
 
 // ─── USUÁRIOS ───────────────────────────────────────
