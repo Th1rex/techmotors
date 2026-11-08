@@ -144,3 +144,39 @@ describe('pela API: cliente', () => {
     expect(res.body.error).toMatch(/Horário indisponível/);
   });
 });
+
+describe('pela API: oficina', () => {
+  function comoOficina(id: number) {
+    const token = gerarToken({
+      id,
+      nome: 'Oficina',
+      email: `oficina${id}@teste.com`,
+      tipo: 'oficina',
+      status: 'ativo',
+    });
+    return `Bearer ${token}`;
+  }
+
+  it('oficina pendente recebe 403 com a situação da aprovação', async () => {
+    // Seed: a oficina 8 (Auto Center Brasília) aguarda aprovação.
+    const status = await request(app).get('/api/oficina/status').set('Authorization', comoOficina(8));
+    expect(status.status).toBe(200);
+    expect(status.body.oficina.status_aprovacao).toBe('pendente');
+
+    const res = await request(app).get('/api/oficina/perfil').set('Authorization', comoOficina(8));
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({
+      error: 'Sua oficina precisa ser aprovada pelo administrador para acessar este recurso.',
+      status_aprovacao: 'pendente',
+      motivo_rejeicao: null,
+    });
+  });
+
+  it('exporta as métricas em CSV com BOM e cabeçalhos de download', async () => {
+    const res = await request(app).get('/api/oficina/metricas/exportar').set('Authorization', comoOficina(5));
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toBe('text/csv; charset=utf-8');
+    expect(res.headers['content-disposition']).toContain('techmotors-metricas-oficina.csv');
+    expect(res.text.startsWith('\uFEFF"Indicador / Data"')).toBe(true);
+  });
+});
