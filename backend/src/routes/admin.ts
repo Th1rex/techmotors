@@ -125,7 +125,7 @@ router.post(
 router.put(
   '/usuarios/:id/status',
   capturarErros((req: AuthRequest, res: Response) => {
-    adminService.alterarStatusUsuario(parseInt(req.params.id), req.body.status);
+    adminService.alterarStatusUsuario(req.user!.id, parseInt(req.params.id), req.body.status);
     res.json({ message: 'Status atualizado.' });
   })
 );

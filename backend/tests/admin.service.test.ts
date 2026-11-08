@@ -59,16 +59,39 @@ describe('moderação de avaliações', () => {
 
 describe('usuários', () => {
   it('recusa status fora da lista e usuário inexistente', () => {
-    const statusInvalido = erroDe(() => adminService.alterarStatusUsuario(2, 'pendente_aprovacao'));
+    const statusInvalido = erroDe(() => adminService.alterarStatusUsuario(ADMIN, 2, 'pendente_aprovacao'));
     expect(statusInvalido).toBeInstanceOf(AppError);
     expect(statusInvalido.status).toBe(400);
+    expect(erroDe(() => adminService.alterarStatusUsuario(ADMIN, 999, 'bloqueado')).status).toBe(404);
     expect(erroDe(() => adminService.buscarUsuario(999)).status).toBe(404);
   });
 
   it('bloqueia e reativa um cliente', () => {
-    adminService.alterarStatusUsuario(3, 'bloqueado');
+    adminService.alterarStatusUsuario(ADMIN, 3, 'bloqueado');
     expect(db.prepare('SELECT status FROM usuarios WHERE id=3').get().status).toBe('bloqueado');
-    adminService.alterarStatusUsuario(3, 'ativo');
+    adminService.alterarStatusUsuario(ADMIN, 3, 'ativo');
     expect(db.prepare('SELECT status FROM usuarios WHERE id=3').get().status).toBe('ativo');
+  });
+
+  it('não deixa o admin alterar o status da própria conta nem de outro admin', () => {
+    const outroAdmin = Number(
+      db
+        .prepare(
+          "INSERT INTO usuarios (nome, email, senha, tipo) VALUES ('Outro Admin', 'admin2@teste.com', 'x', 'admin')"
+        )
+        .run().lastInsertRowid
+    );
+
+    const propria = erroDe(() => adminService.alterarStatusUsuario(ADMIN, ADMIN, 'bloqueado'));
+    expect(propria).toBeInstanceOf(AppError);
+    expect(propria.status).toBe(403);
+    const outro = erroDe(() => adminService.alterarStatusUsuario(ADMIN, outroAdmin, 'inativo'));
+    expect(outro.status).toBe(403);
+
+    const status = db.prepare('SELECT id, status FROM usuarios WHERE id IN (?, ?) ORDER BY id').all(ADMIN, outroAdmin);
+    expect(status).toEqual([
+      { id: ADMIN, status: 'ativo' },
+      { id: outroAdmin, status: 'ativo' },
+    ]);
   });
 });

@@ -318,8 +318,16 @@ export function buscarUsuario(usuarioId: number) {
   return { user, extra };
 }
 
-export function alterarStatusUsuario(usuarioId: number, status: string): void {
+// Contas de administrador ficam fora desta gestão: um admin não pode bloquear a si mesmo
+// nem outro admin (a plataforma poderia ficar sem ninguém para administrá-la).
+export function alterarStatusUsuario(adminId: number, usuarioId: number, status: string): void {
   if (!['ativo', 'inativo', 'bloqueado'].includes(status)) throw new AppError(400, 'Status inválido');
+
+  const usuario = db.prepare('SELECT tipo FROM usuarios WHERE id=?').get(usuarioId) as { tipo: string } | undefined;
+  if (!usuario) throw new AppError(404, 'Usuário não encontrado');
+  if (usuarioId === adminId) throw new AppError(403, 'Você não pode alterar o status da sua própria conta.');
+  if (usuario.tipo === 'admin') throw new AppError(403, 'Não é permitido alterar o status de outro administrador.');
+
   db.prepare('UPDATE usuarios SET status=? WHERE id=?').run(status, usuarioId);
 }
 
