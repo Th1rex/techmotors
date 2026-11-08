@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 
 import { AppError, ehErroDeUnicidade } from '../errors/AppError';
 
-import { AuthRequest } from './auth';
+import type { AuthRequest } from './auth';
 
 type Manipulador = (req: AuthRequest, res: Response, next: NextFunction) => unknown;
 
@@ -16,6 +16,22 @@ export function capturarErros(manipulador: Manipulador) {
       next(err);
     }
   };
+}
+
+// Mensagem para cada restrição de unicidade do banco. O SQLite informa as colunas na
+// mensagem do erro (ex.: "UNIQUE constraint failed: clientes.cpf").
+const MENSAGENS_DE_DUPLICIDADE: Array<{ coluna: string; mensagem: string }> = [
+  { coluna: 'agendamentos.data_hora', mensagem: 'Esse horário acabou de ser ocupado. Escolha outro.' },
+  { coluna: 'avaliacoes.agendamento_id', mensagem: 'Você já avaliou este agendamento.' },
+  { coluna: 'clientes.cpf', mensagem: 'CPF já cadastrado.' },
+  { coluna: 'oficinas.cnpj', mensagem: 'CNPJ já cadastrado.' },
+  { coluna: 'usuarios.email', mensagem: 'E-mail já cadastrado.' },
+  { coluna: 'veiculos.placa', mensagem: 'Placa já cadastrada no sistema.' },
+];
+
+function mensagemDeDuplicidade(err: Error): string {
+  const conhecida = MENSAGENS_DE_DUPLICIDADE.find(({ coluna }) => err.message.includes(coluna));
+  return conhecida ? conhecida.mensagem : 'Este registro já existe.';
 }
 
 // Erros que o próprio Express gera antes de chegar nas rotas (JSON malformado,
@@ -39,7 +55,7 @@ export function tratarErros(err: unknown, _req: Request, res: Response, next: Ne
   }
 
   if (ehErroDeUnicidade(err)) {
-    res.status(409).json({ error: 'Este registro já existe.' });
+    res.status(409).json({ error: mensagemDeDuplicidade(err) });
     return;
   }
 
