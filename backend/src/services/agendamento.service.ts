@@ -47,7 +47,13 @@ export function garantirOficinaVisivel(oficinaId: number): void {
 
 // Gera os horários livres de um dia: grade da disponibilidade da oficina, de hora em hora,
 // sem horários passados, bloqueados ou que colidam com agendamentos ativos.
-function gerarHorariosDisponiveis(oficina_id: number, data: string, duracao: number = 60): string[] {
+// Com considerarAgendamentos=false devolve só a grade (usado para distinguir "ocupado" de "fora da agenda").
+function gerarHorariosDisponiveis(
+  oficina_id: number,
+  data: string,
+  duracao: number = 60,
+  considerarAgendamentos: boolean = true
+): string[] {
   const dayOfWeek = new Date(data + 'T12:00:00').getDay();
   const regra = db
     .prepare('SELECT hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND dia_semana=? AND ativo=1')
@@ -59,11 +65,13 @@ function gerarHorariosDisponiveis(oficina_id: number, data: string, duracao: num
       'SELECT data_inicio, data_fim FROM bloqueios WHERE oficina_id=? AND DATE(data_inicio)<=? AND DATE(data_fim)>=?'
     )
     .all(oficina_id, data, data) as any[];
-  const ocupados = db
-    .prepare(
-      `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
-    )
-    .all(oficina_id, data) as any[];
+  const ocupados = considerarAgendamentos
+    ? (db
+        .prepare(
+          `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
+        )
+        .all(oficina_id, data) as any[])
+    : [];
 
   const slots: string[] = [];
   const inicio = new Date(`${data}T${regra.hora_inicio}`).getTime();
@@ -132,6 +140,13 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
   const dur = totals?.total_dur || 60;
   const preco = totals?.total_preco || null;
   const datahora = `${data} ${hora}:00`;
+
+  // O horário precisa estar entre os horários livres da oficina para a duração total dos serviços.
+  if (!gerarHorariosDisponiveis(oficina_id, data, dur).includes(hora)) {
+    const horarioNaGrade = gerarHorariosDisponiveis(oficina_id, data, dur, false).includes(hora);
+    if (horarioNaGrade) throw new AppError(409, 'Esse horário acabou de ser ocupado. Escolha outro.');
+    throw new AppError(422, 'Horário indisponível na agenda da oficina. Escolha um dos horários livres.');
+  }
 
   const result = db
     .prepare(

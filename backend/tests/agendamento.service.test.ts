@@ -15,6 +15,7 @@ let db: any;
 let agendamentoService: typeof import('../src/services/agendamento.service');
 let AppError: typeof import('../src/errors/AppError').AppError;
 let servicoId: number; // serviço de 40 minutos da oficina
+let servicoLongoId: number; // serviço de 90 minutos da oficina
 
 // Data local daqui a N dias (AAAA-MM-DD). Cada teste usa um dia diferente para não interferir nos outros.
 function dataDaqui(dias: number): string {
@@ -58,6 +59,9 @@ beforeAll(async () => {
   servicoId = db
     .prepare('SELECT servico_id FROM oficina_servicos WHERE oficina_id=? AND duracao_minutos=40')
     .get(OFICINA).servico_id;
+  servicoLongoId = db
+    .prepare('SELECT servico_id FROM oficina_servicos WHERE oficina_id=? AND duracao_minutos=90')
+    .get(OFICINA).servico_id;
 
   // A oficina passa a atender todos os dias das 08:00 às 18:00, para o teste não depender do dia da semana.
   db.prepare('DELETE FROM disponibilidade WHERE oficina_id=?').run(OFICINA);
@@ -91,6 +95,48 @@ describe('agendar', () => {
     );
     expect(erro).toBeInstanceOf(AppError);
     expect(erro.status).toBe(404);
+  });
+
+  it('recusa com 422 horário fora da disponibilidade da oficina', () => {
+    const data = dataDaqui(6);
+    for (const hora of ['07:00', '18:00', '10:30']) {
+      const erro = erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, hora)));
+      expect(erro).toBeInstanceOf(AppError);
+      expect(erro.status).toBe(422);
+    }
+    // Serviço de 90 minutos às 17:00 terminaria depois do fechamento (18:00).
+    const naoCabe = erroDe(() =>
+      agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '17:00', { servico_ids: [servicoLongoId] }))
+    );
+    expect(naoCabe.status).toBe(422);
+  });
+
+  it('recusa com 422 data bloqueada pela oficina e data passada', () => {
+    const data = dataDaqui(7);
+    db.prepare('INSERT INTO bloqueios (oficina_id, data_inicio, data_fim, motivo) VALUES (?, ?, ?, ?)').run(
+      OFICINA,
+      `${data}T00:00`,
+      `${data}T23:59`,
+      'Feriado'
+    );
+    expect(erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00'))).status).toBe(422);
+    expect(erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(dataDaqui(-1), '10:00'))).status).toBe(
+      422
+    );
+  });
+
+  it('recusa com 409 horário já ocupado, inclusive por sobreposição com outro agendamento', () => {
+    const data = dataDaqui(8);
+    criarAgendamento('confirmado', data, '10:00'); // ocupa 10:00–11:00
+
+    const mesmoHorario = erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00')));
+    expect(mesmoHorario).toBeInstanceOf(AppError);
+    expect(mesmoHorario.status).toBe(409);
+    // 09:00 com 90 minutos vai até 10:30 e invade o agendamento das 10:00.
+    const sobreposto = erroDe(() =>
+      agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '09:00', { servico_ids: [servicoLongoId] }))
+    );
+    expect(sobreposto.status).toBe(409);
   });
 });
 
