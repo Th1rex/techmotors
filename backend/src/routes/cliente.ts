@@ -2,6 +2,8 @@ import { Router, Response } from 'express';
 
 import db from '../config/database';
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
+import { capturarErros } from '../middleware/tratarErros';
+import * as agendamentoService from '../services/agendamento.service';
 
 const router = Router();
 router.use(autenticar, exigirTipo('cliente'));
@@ -244,150 +246,43 @@ router.get('/oficina/:id/avaliacoes', (req: AuthRequest, res: Response) => {
 });
 
 // GET /api/cliente/horarios
-router.get('/horarios', (req: AuthRequest, res: Response) => {
-  try {
-    const oficina_id = parseInt(req.query.oficina_id as string);
-    const data = req.query.data as string;
-    const duracao = parseInt(req.query.duracao as string) || 60;
-    const oficinaVisivel = db
-      .prepare(
-        `SELECT o.usuario_id FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-         WHERE o.usuario_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(oficina_id);
-    if (!oficinaVisivel) {
-      res.status(404).json({ error: 'Oficina não encontrada.' });
-      return;
-    }
-    const slots = gerarHorariosDisponiveis(oficina_id, data, duracao);
+router.get(
+  '/horarios',
+  capturarErros((req: AuthRequest, res: Response) => {
+    const slots = agendamentoService.listarHorariosLivres(
+      parseInt(req.query.oficina_id as string),
+      req.query.data as string,
+      parseInt(req.query.duracao as string) || 60
+    );
     res.json({ slots });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // POST /api/cliente/agendar
-router.post('/agendar', (req: AuthRequest, res: Response) => {
-  try {
-    const { oficina_id, servico_ids, data, hora, veiculo_id } = req.body;
-    const cliente_id = req.user!.id;
-    if (!oficina_id || !Array.isArray(servico_ids) || !servico_ids.length || !data || !hora || !veiculo_id) {
-      res.status(400).json({ error: 'Dados incompletos' });
-      return;
-    }
-
-    const oficinaVisivel = db
-      .prepare(
-        `SELECT o.usuario_id FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-         WHERE o.usuario_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(oficina_id);
-    if (!oficinaVisivel) {
-      res.status(404).json({ error: 'Oficina não encontrada.' });
-      return;
-    }
-
-    const placeholders = servico_ids.map(() => '?').join(',');
-    const totals = db
-      .prepare(
-        `SELECT SUM(os.duracao_minutos) as total_dur, SUM(IFNULL(os.preco,0)) as total_preco,
-         COUNT(DISTINCT os.servico_id) as total_servicos
-         FROM oficina_servicos os
-         JOIN catalogo_servicos cs ON cs.id=os.servico_id
-         WHERE os.oficina_id=? AND os.ativo=1 AND cs.ativo=1 AND os.servico_id IN (${placeholders})`
-      )
-      .get(oficina_id, ...servico_ids) as any;
-
-    if (totals.total_servicos !== new Set(servico_ids.map(Number)).size) {
-      res.status(400).json({ error: 'Um ou mais serviços não estão disponíveis nesta oficina.' });
-      return;
-    }
-
-    const dur = totals?.total_dur || 60;
-    const preco = totals?.total_preco || null;
-    const datahora = `${data} ${hora}:00`;
-
-    const result = db
-      .prepare(
-        `INSERT INTO agendamentos (cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, valor_estimado)
-       VALUES (?, ?, ?, ?, ?, ?, 'solicitado', ?)`
-      )
-      .run(cliente_id, oficina_id, veiculo_id, servico_ids[0], datahora, dur, preco);
-
-    // Notificação para a oficina
-    const clienteNome = (db.prepare('SELECT nome FROM usuarios WHERE id=?').get(cliente_id) as any)?.nome || 'Cliente';
-    db.prepare('INSERT INTO notificacoes (usuario_id, tipo, titulo, mensagem, link) VALUES (?, ?, ?, ?, ?)').run(
-      oficina_id,
-      'novo_agendamento',
-      '📅 Nova solicitação de agendamento',
-      `${clienteNome} solicitou um agendamento para ${data} às ${hora}.`,
-      '#oficina-solicitacoes'
-    );
-
-    res.status(201).json({ id: result.lastInsertRowid, message: 'Agendamento solicitado!' });
-  } catch (err: any) {
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      res.status(409).json({ error: 'Esse horário acabou de ser ocupado. Escolha outro.' });
-    } else {
-      res.status(500).json({ error: err.message });
-    }
-  }
-});
+router.post(
+  '/agendar',
+  capturarErros((req: AuthRequest, res: Response) => {
+    const id = agendamentoService.agendar(req.user!.id, req.body);
+    res.status(201).json({ id, message: 'Agendamento solicitado!' });
+  })
+);
 
 // GET /api/cliente/agendamentos
-router.get('/agendamentos', (req: AuthRequest, res: Response) => {
-  try {
-    const rows = db
-      .prepare(
-        `SELECT a.*, o.nome_fantasia, cs.nome AS servico, v.placa, v.marca, v.modelo
-       FROM agendamentos a
-       JOIN oficinas o ON o.usuario_id=a.oficina_id
-       JOIN catalogo_servicos cs ON cs.id=a.servico_id
-       JOIN veiculos v ON v.id=a.veiculo_id
-       WHERE a.cliente_id=? ORDER BY a.data_hora DESC`
-      )
-      .all(req.user!.id);
-    res.json({ agendamentos: rows });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/agendamentos',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ agendamentos: agendamentoService.listarAgendamentosDoCliente(req.user!.id) });
+  })
+);
 
 // POST /api/cliente/cancelar/:id
-router.post('/cancelar/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const motivo = req.body.motivo || 'Cancelado pelo cliente';
-    const result = db
-      .prepare(
-        `UPDATE agendamentos SET status='cancelado', motivo_cancelamento=?
-       WHERE id=? AND cliente_id=? AND status IN('solicitado','confirmado')`
-      )
-      .run(motivo, id, req.user!.id);
-    if (result.changes === 0) {
-      res.status(400).json({ error: 'Não pode ser cancelado' });
-      return;
-    }
-
-    // Notificação para a oficina
-    const ag = db.prepare('SELECT oficina_id FROM agendamentos WHERE id=?').get(id) as any;
-    const clienteNome =
-      (db.prepare('SELECT nome FROM usuarios WHERE id=?').get(req.user!.id) as any)?.nome || 'Cliente';
-    if (ag) {
-      db.prepare('INSERT INTO notificacoes (usuario_id, tipo, titulo, mensagem, link) VALUES (?, ?, ?, ?, ?)').run(
-        ag.oficina_id,
-        'cancelado',
-        '❌ Agendamento cancelado pelo cliente',
-        `${clienteNome} cancelou um agendamento.`,
-        '#oficina-solicitacoes?status=cancelado'
-      );
-    }
-
+router.post(
+  '/cancelar/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    agendamentoService.cancelarPeloCliente(req.user!.id, parseInt(req.params.id), req.body.motivo);
     res.json({ message: 'Agendamento cancelado.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // GET /api/cliente/veiculos
 router.get('/veiculos', (req: AuthRequest, res: Response) => {
@@ -541,60 +436,6 @@ router.post('/avaliar', (req: AuthRequest, res: Response) => {
   }
 });
 
-// Gerar horários disponíveis
-function gerarHorariosDisponiveis(oficina_id: number, data: string, duracao: number = 60): string[] {
-  const dayOfWeek = new Date(data + 'T12:00:00').getDay();
-  const regra = db
-    .prepare('SELECT hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND dia_semana=? AND ativo=1')
-    .get(oficina_id, dayOfWeek) as any;
-  if (!regra) return [];
-
-  const bloqueios = db
-    .prepare(
-      'SELECT data_inicio, data_fim FROM bloqueios WHERE oficina_id=? AND DATE(data_inicio)<=? AND DATE(data_fim)>=?'
-    )
-    .all(oficina_id, data, data) as any[];
-  const ocupados = db
-    .prepare(
-      `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
-    )
-    .all(oficina_id, data) as any[];
-
-  const slots: string[] = [];
-  const inicio = new Date(`${data}T${regra.hora_inicio}`).getTime();
-  const fim = new Date(`${data}T${regra.hora_fim}`).getTime();
-  const now = Date.now();
-
-  for (let t = inicio; t + duracao * 60000 <= fim; t += 3600000) {
-    if (t <= now) continue;
-    let livre = true;
-
-    for (const b of bloqueios) {
-      const bi = new Date(b.data_inicio).getTime();
-      const bf = new Date(b.data_fim).getTime();
-      if (t >= bi && t < bf) {
-        livre = false;
-        break;
-      }
-    }
-    if (livre) {
-      for (const o of ocupados) {
-        const oi = new Date(o.data_hora).getTime();
-        const of2 = oi + o.duracao_minutos * 60000;
-        if (t < of2 && t + duracao * 60000 > oi) {
-          livre = false;
-          break;
-        }
-      }
-    }
-    if (livre) {
-      const d = new Date(t);
-      slots.push(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
-    }
-  }
-  return slots;
-}
-
 // ─── FAVORITOS ──────────────────────────────────────
 
 // GET /api/cliente/favoritos
@@ -669,31 +510,13 @@ router.get('/favorito/:oficina_id', (req: AuthRequest, res: Response) => {
 // ─── HISTÓRICO DE SERVIÇOS ──────────────────────────
 
 // GET /api/cliente/historico
-router.get('/historico', (req: AuthRequest, res: Response) => {
-  try {
+router.get(
+  '/historico',
+  capturarErros((req: AuthRequest, res: Response) => {
     const veiculoId = req.query.veiculo_id ? parseInt(req.query.veiculo_id as string) : null;
-    let sql = `SELECT a.*, o.nome_fantasia, cs.nome AS servico, cs.categoria, v.placa, v.marca, v.modelo, v.ano,
-       av.qtd_estrelas
-       FROM agendamentos a
-       JOIN oficinas o ON o.usuario_id=a.oficina_id
-       JOIN catalogo_servicos cs ON cs.id=a.servico_id
-       JOIN veiculos v ON v.id=a.veiculo_id
-       LEFT JOIN avaliacoes av ON av.agendamento_id=a.id
-       WHERE a.cliente_id=? AND a.status='concluido'`;
-    const params: any[] = [req.user!.id];
-
-    if (veiculoId) {
-      sql += ' AND a.veiculo_id=?';
-      params.push(veiculoId);
-    }
-    sql += ' ORDER BY a.data_hora DESC';
-
-    const historico = db.prepare(sql).all(...params);
-    res.json({ historico });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+    res.json({ historico: agendamentoService.listarHistoricoDoCliente(req.user!.id, veiculoId) });
+  })
+);
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
@@ -735,32 +558,11 @@ router.post('/notificacoes/ler/:id', (req: AuthRequest, res: Response) => {
 // ─── COMPROVANTE / RECIBO ───────────────────────────
 
 // GET /api/cliente/comprovante/:agendamento_id
-router.get('/comprovante/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const ag = db
-      .prepare(
-        `SELECT a.*, o.nome_fantasia, o.cnpj, o.logradouro, o.numero, o.bairro, o.cidade, o.uf,
-       cs.nome AS servico, cs.categoria, v.placa, v.marca, v.modelo, v.ano,
-       u_cli.nome AS cliente_nome, u_cli.email AS cliente_email, u_ofi.telefone AS oficina_telefone
-       FROM agendamentos a
-       JOIN oficinas o ON o.usuario_id=a.oficina_id
-       JOIN catalogo_servicos cs ON cs.id=a.servico_id
-       JOIN veiculos v ON v.id=a.veiculo_id
-       JOIN usuarios u_cli ON u_cli.id=a.cliente_id
-       JOIN usuarios u_ofi ON u_ofi.id=a.oficina_id
-       WHERE a.id=? AND a.cliente_id=?`
-      )
-      .get(id, req.user!.id) as any;
-
-    if (!ag) {
-      res.status(404).json({ error: 'Agendamento não encontrado' });
-      return;
-    }
-    res.json({ comprovante: ag });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/comprovante/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ comprovante: agendamentoService.buscarComprovante(req.user!.id, parseInt(req.params.id)) });
+  })
+);
 
 export default router;
