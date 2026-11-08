@@ -30,3 +30,15 @@ export function ehErroDeUnicidade(err: unknown): err is Error {
 export function ehErroDeChaveEstrangeira(err: unknown): err is Error {
   return err instanceof Error && err.message.includes('FOREIGN KEY constraint failed');
 }
+
+// Executa a operação mantendo a mensagem amigável dela para falhas inesperadas
+// (ex.: "Não foi possível remover o veículo."). Erros de regra (AppError) e de
+// unicidade (409 no tratarErros) seguem sem alteração.
+export function comMensagemDeFalha<T>(mensagem: string, operacao: () => T): T {
+  try {
+    return operacao();
+  } catch (err) {
+    if (err instanceof AppError || ehErroDeUnicidade(err)) throw err;
+    throw AppError.interno(mensagem, err);
+  }
+}

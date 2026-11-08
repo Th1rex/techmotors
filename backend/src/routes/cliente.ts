@@ -1,249 +1,52 @@
 import { Router, Response } from 'express';
 
-import db from '../config/database';
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
 import { capturarErros } from '../middleware/tratarErros';
 import * as agendamentoService from '../services/agendamento.service';
+import * as clienteService from '../services/cliente.service';
 
 const router = Router();
 router.use(autenticar, exigirTipo('cliente'));
 
-function normalizarBusca(value: unknown): string {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
-
-function validarDadosVeiculo(body: any) {
-  const { placa, marca, modelo } = body;
-  if (
-    typeof placa !== 'string' ||
-    typeof marca !== 'string' ||
-    typeof modelo !== 'string' ||
-    !placa.trim() ||
-    !marca.trim() ||
-    !modelo.trim()
-  ) {
-    return { error: 'Placa, marca e modelo são obrigatórios.' };
-  }
-
-  const placaSemSeparadores = placa.replace(/[\s-]/g, '').toUpperCase();
-  const placaValida = /^[A-Z]{3}\d{4}$/.test(placaSemSeparadores) || /^[A-Z]{3}\d[A-Z]\d{2}$/.test(placaSemSeparadores);
-  if (!placaValida) return { error: 'Placa inválida. Use ABC-1234 ou ABC1D23.' };
-
-  const ano = body.ano === '' || body.ano == null ? null : Number(body.ano);
-  if (ano !== null && (!Number.isInteger(ano) || ano < 1980 || ano > 2030)) {
-    return { error: 'Ano inválido. Informe um ano entre 1980 e 2030.' };
-  }
-
-  const tipo = body.tipo || 'carro';
-  if (tipo !== 'carro' && tipo !== 'moto') return { error: 'Tipo de veículo inválido.' };
-
-  const placaNormalizada = /^[A-Z]{3}\d{4}$/.test(placaSemSeparadores)
-    ? `${placaSemSeparadores.slice(0, 3)}-${placaSemSeparadores.slice(3)}`
-    : placaSemSeparadores;
-  return { dados: { placa: placaNormalizada, marca: marca.trim(), modelo: modelo.trim(), ano, tipo } };
-}
-
-function placaJaCadastrada(placa: string, id?: number) {
-  return db
-    .prepare(
-      `SELECT id FROM veiculos
-       WHERE REPLACE(REPLACE(UPPER(placa), '-', ''), ' ', '')=?
-         AND (? IS NULL OR id<>?)
-       LIMIT 1`
-    )
-    .get(placa.replace(/[\s-]/g, '').toUpperCase(), id ?? null, id ?? null);
-}
-
 // GET /api/cliente/home
-router.get('/home', (req: AuthRequest, res: Response) => {
-  try {
-    const categorias = db
-      .prepare(
-        `SELECT DISTINCT cs.categoria FROM oficina_servicos os
-         JOIN catalogo_servicos cs ON cs.id=os.servico_id
-         JOIN oficinas o ON o.usuario_id=os.oficina_id
-         JOIN usuarios u ON u.id=o.usuario_id
-         WHERE os.ativo=1 AND cs.ativo=1 AND o.status_aprovacao='aprovada' AND u.status='ativo'
-         ORDER BY cs.categoria`
-      )
-      .all();
-    const lat = parseFloat(req.query.lat as string);
-    const lng = parseFloat(req.query.lng as string);
-
-    let oficinas;
-    if (!isNaN(lat) && !isNaN(lng)) {
-      // Ordenar por distância usando fórmula de Haversine simplificada
-      oficinas = db
-        .prepare(
-          `SELECT o.*, u.nome,
-          ((o.latitude - ?) * (o.latitude - ?) + (o.longitude - ?) * (o.longitude - ?)) AS dist
-         FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-         WHERE o.status_aprovacao='aprovada' AND u.status='ativo' AND o.latitude IS NOT NULL
-         ORDER BY dist ASC LIMIT 6`
-        )
-        .all(lat, lat, lng, lng);
-    } else {
-      oficinas = db
-        .prepare(
-          `SELECT o.*, u.nome FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-          WHERE o.status_aprovacao='aprovada' AND u.status='ativo' ORDER BY o.nota_media DESC LIMIT 6`
-        )
-        .all();
-    }
-    res.json({ categorias, oficinas, usuario: req.user });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/home',
+  capturarErros((req: AuthRequest, res: Response) => {
+    const home = clienteService.carregarHome(parseFloat(req.query.lat as string), parseFloat(req.query.lng as string));
+    res.json({ ...home, usuario: req.user });
+  })
+);
 
 // GET /api/cliente/busca
-router.get('/busca', (req: AuthRequest, res: Response) => {
-  try {
-    const q = normalizarBusca(req.query.q);
-    const categoria = normalizarBusca(req.query.categoria);
-    const cidade = normalizarBusca(req.query.cidade);
-    const lat = parseFloat(req.query.lat as string);
-    const lng = parseFloat(req.query.lng as string);
-
-    let sql = `SELECT DISTINCT o.*, u.nome, u.telefone, cs.nome AS servico_nome,
-               cs.categoria AS servico_categoria FROM oficinas o
-               JOIN usuarios u ON u.id=o.usuario_id
-               LEFT JOIN oficina_servicos os ON os.oficina_id=o.usuario_id AND os.ativo=1
-               LEFT JOIN catalogo_servicos cs ON cs.id=os.servico_id AND cs.ativo=1
-               WHERE o.status_aprovacao='aprovada' AND u.status='ativo'`;
-    const params: any[] = [];
-    if (!isNaN(lat) && !isNaN(lng)) {
-      sql = sql.replace(
-        'SELECT DISTINCT o.*, u.nome, u.telefone',
-        `SELECT DISTINCT o.*, u.nome, u.telefone, ((o.latitude - ${lat}) * (o.latitude - ${lat}) + (o.longitude - ${lng}) * (o.longitude - ${lng})) AS dist`
-      );
-      sql += ' ORDER BY dist ASC';
-    } else {
-      sql += ' ORDER BY o.nota_media DESC';
-    }
-
-    const oficinasFiltradas = db
-      .prepare(sql)
-      .all(...params)
-      .filter((oficina: any) => {
-        const nomeOficina = normalizarBusca(oficina.nome_fantasia);
-        const nomeServico = normalizarBusca(oficina.servico_nome);
-        const categoriaServico = normalizarBusca(oficina.servico_categoria);
-        const cidadeOficina = normalizarBusca(oficina.cidade);
-
-        const categoriaCompatível =
-          categoria === 'scanner / diagnostico'
-            ? categoriaServico === 'scanner / diagnostico' || categoriaServico === 'diagnostico'
-            : !categoria || categoriaServico === categoria;
-
-        return (
-          (!q || nomeOficina.includes(q) || nomeServico.includes(q)) &&
-          categoriaCompatível &&
-          (!cidade || cidadeOficina.includes(cidade))
-        );
-      }) as any[];
-    const oficinas = oficinasFiltradas.filter(
-      (oficina, index, resultados) =>
-        resultados.findIndex((resultado) => resultado.usuario_id === oficina.usuario_id) === index
-    );
-
-    // Adicionar serviços de cada oficina
-    const stmtServicos = db.prepare(
-      `SELECT cs.nome FROM oficina_servicos os
-       JOIN catalogo_servicos cs ON cs.id=os.servico_id
-       WHERE os.oficina_id=? AND os.ativo=1 AND cs.ativo=1 LIMIT 3`
-    );
-    oficinas.forEach((o: any) => {
-      o.servicos_preview = (stmtServicos.all(o.usuario_id) as any[]).map((s: any) => s.nome);
+router.get(
+  '/busca',
+  capturarErros((req: AuthRequest, res: Response) => {
+    const resultado = clienteService.buscarOficinas({
+      q: req.query.q,
+      categoria: req.query.categoria,
+      cidade: req.query.cidade,
+      lat: parseFloat(req.query.lat as string),
+      lng: parseFloat(req.query.lng as string),
     });
-
-    const categorias = db
-      .prepare(
-        `SELECT DISTINCT cs.categoria FROM oficina_servicos os
-         JOIN catalogo_servicos cs ON cs.id=os.servico_id
-         JOIN oficinas o ON o.usuario_id=os.oficina_id
-         JOIN usuarios u ON u.id=o.usuario_id
-         WHERE os.ativo=1 AND cs.ativo=1 AND o.status_aprovacao='aprovada' AND u.status='ativo'
-         ORDER BY cs.categoria`
-      )
-      .all();
-    res.json({ oficinas, categorias });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+    res.json(resultado);
+  })
+);
 
 // GET /api/cliente/oficina/:id
-router.get('/oficina/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const oficina = db
-      .prepare(
-        `SELECT o.*, u.nome, u.telefone FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-       WHERE o.usuario_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(id) as any;
-    if (!oficina) {
-      res.status(404).json({ error: 'Oficina não encontrada' });
-      return;
-    }
-
-    const servicos = db
-      .prepare(
-        `SELECT os.*, cs.nome AS servico_nome, cs.categoria
-       FROM oficina_servicos os JOIN catalogo_servicos cs ON cs.id=os.servico_id
-       WHERE os.oficina_id=? AND os.ativo=1 AND cs.ativo=1`
-      )
-      .all(id);
-    const disponibilidade = db
-      .prepare(
-        'SELECT dia_semana, hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND ativo=1 ORDER BY dia_semana'
-      )
-      .all(id);
-    const avaliacoes = db
-      .prepare(
-        `SELECT a.*, u.nome AS cliente_nome FROM avaliacoes a
-       JOIN usuarios u ON u.id=a.cliente_id
-       WHERE a.oficina_id=? AND a.ocultada=0 ORDER BY a.criado_em DESC LIMIT 5`
-      )
-      .all(id);
-
-    res.json({ oficina, servicos, disponibilidade, avaliacoes });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/oficina/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(clienteService.buscarPerfilOficina(parseInt(req.params.id)));
+  })
+);
 
 // GET /api/cliente/oficina/:id/avaliacoes - todas as avaliações
-router.get('/oficina/:id/avaliacoes', (req: AuthRequest, res: Response) => {
-  try {
-    const id = parseInt(req.params.id);
-    const oficinaVisivel = db
-      .prepare(
-        `SELECT o.usuario_id FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-         WHERE o.usuario_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(id);
-    if (!oficinaVisivel) {
-      res.status(404).json({ error: 'Oficina não encontrada.' });
-      return;
-    }
-    const avaliacoes = db
-      .prepare(
-        `SELECT a.*, u.nome AS cliente_nome FROM avaliacoes a
-       JOIN usuarios u ON u.id=a.cliente_id
-       WHERE a.oficina_id=? AND a.ocultada=0 ORDER BY a.criado_em DESC`
-      )
-      .all(id);
-    res.json({ avaliacoes });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/oficina/:id/avaliacoes',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ avaliacoes: clienteService.listarAvaliacoesDaOficina(parseInt(req.params.id)) });
+  })
+);
 
 // GET /api/cliente/horarios
 router.get(
@@ -285,227 +88,84 @@ router.post(
 );
 
 // GET /api/cliente/veiculos
-router.get('/veiculos', (req: AuthRequest, res: Response) => {
-  try {
-    const rows = db.prepare('SELECT * FROM veiculos WHERE cliente_id=?').all(req.user!.id);
-    res.json({ veiculos: rows });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/veiculos',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ veiculos: clienteService.listarVeiculos(req.user!.id) });
+  })
+);
 
 // POST /api/cliente/veiculos
-router.post('/veiculos', (req: AuthRequest, res: Response) => {
-  try {
-    const resultado = validarDadosVeiculo(req.body);
-    if ('error' in resultado) {
-      res.status(400).json({ error: resultado.error });
-      return;
-    }
-    if (placaJaCadastrada(resultado.dados.placa)) {
-      res.status(400).json({ error: 'Placa já cadastrada no sistema.' });
-      return;
-    }
-
-    db.prepare('INSERT INTO veiculos (cliente_id, placa, marca, modelo, ano, tipo) VALUES (?, ?, ?, ?, ?, ?)').run(
-      req.user!.id,
-      resultado.dados.placa,
-      resultado.dados.marca,
-      resultado.dados.modelo,
-      resultado.dados.ano,
-      resultado.dados.tipo
-    );
+router.post(
+  '/veiculos',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.cadastrarVeiculo(req.user!.id, req.body);
     res.status(201).json({ message: 'Veículo cadastrado!' });
-  } catch (err: any) {
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') res.status(400).json({ error: 'Placa já cadastrada no sistema.' });
-    else if (err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY')
-      res.status(400).json({ error: 'Erro de conta. Faça logout e entre novamente.' });
-    else res.status(500).json({ error: 'Erro ao cadastrar veículo: ' + err.message });
-  }
-});
+  })
+);
 
 // PUT /api/cliente/veiculos/:id
-router.put('/veiculos/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      res.status(400).json({ error: 'Veículo inválido.' });
-      return;
-    }
-
-    const resultado = validarDadosVeiculo(req.body);
-    if ('error' in resultado) {
-      res.status(400).json({ error: resultado.error });
-      return;
-    }
-    if (placaJaCadastrada(resultado.dados.placa, id)) {
-      res.status(400).json({ error: 'Placa já cadastrada no sistema.' });
-      return;
-    }
-
-    const atualizacao = db
-      .prepare('UPDATE veiculos SET placa=?, marca=?, modelo=?, ano=?, tipo=? WHERE id=? AND cliente_id=?')
-      .run(
-        resultado.dados.placa,
-        resultado.dados.marca,
-        resultado.dados.modelo,
-        resultado.dados.ano,
-        resultado.dados.tipo,
-        id,
-        req.user!.id
-      );
-    if (atualizacao.changes === 0) {
-      res.status(404).json({ error: 'Veículo não encontrado.' });
-      return;
-    }
+router.put(
+  '/veiculos/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.atualizarVeiculo(req.user!.id, Number(req.params.id), req.body);
     res.json({ message: 'Veículo atualizado.' });
-  } catch (err: any) {
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') res.status(400).json({ error: 'Placa já cadastrada no sistema.' });
-    else res.status(500).json({ error: 'Erro ao atualizar veículo: ' + err.message });
-  }
-});
+  })
+);
 
 // DELETE /api/cliente/veiculos/:id
-router.delete('/veiculos/:id', (req: AuthRequest, res: Response) => {
-  try {
-    const veiculoId = parseInt(req.params.id);
-    if (isNaN(veiculoId)) {
-      res.status(400).json({ error: 'Veículo inválido.' });
-      return;
-    }
-
-    const veiculo = db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(veiculoId, req.user!.id);
-    if (!veiculo) {
-      res.status(404).json({ error: 'Veículo não encontrado.' });
-      return;
-    }
-
-    const agendamento = db
-      .prepare("SELECT id FROM agendamentos WHERE veiculo_id=? AND status <> 'cancelado' LIMIT 1")
-      .get(veiculoId);
-    if (agendamento) {
-      res.status(409).json({
-        error: 'Este veículo possui agendamento ativo e não pode ser excluído. Cancele o agendamento primeiro.',
-      });
-      return;
-    }
-
-    db.prepare('DELETE FROM avaliacoes WHERE agendamento_id IN (SELECT id FROM agendamentos WHERE veiculo_id=?)').run(
-      veiculoId
-    );
-    db.prepare('DELETE FROM agendamentos WHERE veiculo_id=?').run(veiculoId);
-    db.prepare('DELETE FROM veiculos WHERE id=? AND cliente_id=?').run(veiculoId, req.user!.id);
+router.delete(
+  '/veiculos/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.removerVeiculo(req.user!.id, parseInt(req.params.id));
     res.json({ message: 'Veículo removido.' });
-  } catch (err: any) {
-    res.status(500).json({ error: 'Não foi possível remover o veículo.' });
-  }
-});
+  })
+);
 
 // POST /api/cliente/avaliar
-router.post('/avaliar', (req: AuthRequest, res: Response) => {
-  try {
-    const { agendamento_id, estrelas, comentario } = req.body;
-    if (!agendamento_id || !estrelas || estrelas < 1 || estrelas > 5) {
-      res.status(400).json({ error: 'Avaliação inválida.' });
-      return;
-    }
-    const ag = db
-      .prepare(`SELECT * FROM agendamentos WHERE id=? AND cliente_id=? AND status='concluido'`)
-      .get(agendamento_id, req.user!.id) as any;
-    if (!ag) {
-      res.status(400).json({ error: 'Agendamento não disponível para avaliação.' });
-      return;
-    }
-
-    const transaction = db.transaction(() => {
-      db.prepare(
-        'INSERT INTO avaliacoes (agendamento_id, cliente_id, oficina_id, qtd_estrelas, comentario) VALUES (?, ?, ?, ?, ?)'
-      ).run(agendamento_id, req.user!.id, ag.oficina_id, estrelas, comentario || '');
-      db.prepare(
-        `UPDATE oficinas SET
-        nota_media=(SELECT AVG(qtd_estrelas) FROM avaliacoes WHERE oficina_id=? AND ocultada=0),
-        total_avaliacoes=(SELECT COUNT(*) FROM avaliacoes WHERE oficina_id=? AND ocultada=0)
-        WHERE usuario_id=?`
-      ).run(ag.oficina_id, ag.oficina_id, ag.oficina_id);
-    });
-    transaction();
+router.post(
+  '/avaliar',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.avaliarAtendimento(req.user!.id, req.body);
     res.json({ message: 'Avaliação enviada!' });
-  } catch (err: any) {
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') res.status(400).json({ error: 'Você já avaliou este agendamento.' });
-    else res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // ─── FAVORITOS ──────────────────────────────────────
 
 // GET /api/cliente/favoritos
-router.get('/favoritos', (req: AuthRequest, res: Response) => {
-  try {
-    const favoritos = db
-      .prepare(
-        `SELECT f.*, o.nome_fantasia, o.bairro, o.cidade, o.uf, o.nota_media, o.total_avaliacoes, o.latitude, o.longitude, u.telefone
-       FROM favoritos f
-       JOIN oficinas o ON o.usuario_id=f.oficina_id
-       JOIN usuarios u ON u.id=f.oficina_id
-       WHERE f.cliente_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'
-       ORDER BY f.criado_em DESC`
-      )
-      .all(req.user!.id);
-    res.json({ favoritos });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/favoritos',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ favoritos: clienteService.listarFavoritos(req.user!.id) });
+  })
+);
 
 // POST /api/cliente/favoritos/:oficina_id
-router.post('/favoritos/:oficina_id', (req: AuthRequest, res: Response) => {
-  try {
-    const oficinaId = parseInt(req.params.oficina_id);
-    const oficinaVisivel = db
-      .prepare(
-        `SELECT o.usuario_id FROM oficinas o JOIN usuarios u ON u.id=o.usuario_id
-         WHERE o.usuario_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(oficinaId);
-    if (!oficinaVisivel) {
-      res.status(404).json({ error: 'Oficina não encontrada.' });
-      return;
-    }
-    db.prepare('INSERT OR IGNORE INTO favoritos (cliente_id, oficina_id) VALUES (?, ?)').run(req.user!.id, oficinaId);
+router.post(
+  '/favoritos/:oficina_id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.favoritarOficina(req.user!.id, parseInt(req.params.oficina_id));
     res.json({ message: 'Oficina favoritada!' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // DELETE /api/cliente/favoritos/:oficina_id
-router.delete('/favoritos/:oficina_id', (req: AuthRequest, res: Response) => {
-  try {
-    const oficinaId = parseInt(req.params.oficina_id);
-    db.prepare('DELETE FROM favoritos WHERE cliente_id=? AND oficina_id=?').run(req.user!.id, oficinaId);
+router.delete(
+  '/favoritos/:oficina_id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.desfavoritarOficina(req.user!.id, parseInt(req.params.oficina_id));
     res.json({ message: 'Removido dos favoritos.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // GET /api/cliente/favorito/:oficina_id — check if favorited
-router.get('/favorito/:oficina_id', (req: AuthRequest, res: Response) => {
-  try {
-    const oficinaId = parseInt(req.params.oficina_id);
-    const fav = db
-      .prepare(
-        `SELECT f.id FROM favoritos f
-         JOIN oficinas o ON o.usuario_id=f.oficina_id
-         JOIN usuarios u ON u.id=o.usuario_id
-         WHERE f.cliente_id=? AND f.oficina_id=? AND o.status_aprovacao='aprovada' AND u.status='ativo'`
-      )
-      .get(req.user!.id, oficinaId);
-    res.json({ favoritado: !!fav });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/favorito/:oficina_id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json({ favoritado: clienteService.oficinaEstaFavoritada(req.user!.id, parseInt(req.params.oficina_id)) });
+  })
+);
 
 // ─── HISTÓRICO DE SERVIÇOS ──────────────────────────
 
@@ -521,39 +181,30 @@ router.get(
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
 // GET /api/cliente/notificacoes
-router.get('/notificacoes', (req: AuthRequest, res: Response) => {
-  try {
-    const notificacoes = db
-      .prepare('SELECT * FROM notificacoes WHERE usuario_id=? ORDER BY criado_em DESC LIMIT 50')
-      .all(req.user!.id);
-    const nao_lidas = db
-      .prepare('SELECT COUNT(*) as total FROM notificacoes WHERE usuario_id=? AND lida=0')
-      .get(req.user!.id) as any;
-    res.json({ notificacoes, nao_lidas: nao_lidas.total });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+router.get(
+  '/notificacoes',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(clienteService.listarNotificacoes(req.user!.id));
+  })
+);
 
 // POST /api/cliente/notificacoes/ler — marca todas como lidas
-router.post('/notificacoes/ler', (req: AuthRequest, res: Response) => {
-  try {
-    db.prepare('UPDATE notificacoes SET lida=1 WHERE usuario_id=?').run(req.user!.id);
+router.post(
+  '/notificacoes/ler',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.marcarTodasComoLidas(req.user!.id);
     res.json({ message: 'Notificações marcadas como lidas.' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // POST /api/cliente/notificacoes/ler/:id — marca uma como lida
-router.post('/notificacoes/ler/:id', (req: AuthRequest, res: Response) => {
-  try {
-    db.prepare('UPDATE notificacoes SET lida=1 WHERE id=? AND usuario_id=?').run(parseInt(req.params.id), req.user!.id);
+router.post(
+  '/notificacoes/ler/:id',
+  capturarErros((req: AuthRequest, res: Response) => {
+    clienteService.marcarComoLida(req.user!.id, parseInt(req.params.id));
     res.json({ message: 'OK' });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
-  }
-});
+  })
+);
 
 // ─── COMPROVANTE / RECIBO ───────────────────────────
 

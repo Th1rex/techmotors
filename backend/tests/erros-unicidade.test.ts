@@ -1,9 +1,34 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
 import express from 'express';
 import request from 'supertest';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppError } from '../src/errors/AppError';
 import { capturarErros, tratarErros } from '../src/middleware/tratarErros';
+
+// App real sobre um banco temporário com o seed padrão (nunca o banco local).
+const pastaTeste = fs.mkdtempSync(path.join(os.tmpdir(), 'techmotors-erros-'));
+let app: any;
+let gerarToken: typeof import('../src/middleware/auth').gerarToken;
+
+beforeAll(async () => {
+  process.env.DB_PATH = path.join(pastaTeste, 'techmotors.db');
+  app = (await import('../src/server')).default;
+  gerarToken = (await import('../src/middleware/auth')).gerarToken;
+});
+
+function comoCliente(id: number) {
+  const token = gerarToken({ id, nome: 'Cliente', email: `cliente${id}@teste.com`, tipo: 'cliente', status: 'ativo' });
+  return `Bearer ${token}`;
+}
+
+// Garante que a resposta de erro não carrega SQL nem detalhes do banco.
+function semDetalhesDoBanco(texto: string) {
+  expect(texto).not.toMatch(/UNIQUE|constraint|SQLITE|INSERT|SELECT/i);
+}
 
 // App mínimo com uma rota que lança o erro informado, para testar só o tratarErros.
 function appQueLanca(erro: unknown) {
@@ -80,5 +105,42 @@ describe('tratarErros: demais erros', () => {
       .send('{"nome":');
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Requisição inválida.' });
+  });
+});
+
+describe('pela API: cliente', () => {
+  it('avaliação repetida responde 409 sem expor o SQL', async () => {
+    // Seed: o agendamento 4 do cliente 4 já está concluído e avaliado.
+    const res = await request(app)
+      .post('/api/cliente/avaliar')
+      .set('Authorization', comoCliente(4))
+      .send({ agendamento_id: 4, estrelas: 4, comentario: 'De novo' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: 'Você já avaliou este agendamento.' });
+    semDetalhesDoBanco(res.text);
+  });
+
+  it('placa já cadastrada continua respondendo 400 pela verificação prévia', async () => {
+    const res = await request(app)
+      .post('/api/cliente/veiculos')
+      .set('Authorization', comoCliente(2))
+      .send({ placa: 'abc1d34', marca: 'Fiat', modelo: 'Uno' }); // seed: ABC-1D34
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Placa já cadastrada no sistema.' });
+  });
+
+  it('veículo com agendamento ativo mantém o 409 com a mensagem amigável', async () => {
+    const res = await request(app).delete('/api/cliente/veiculos/1').set('Authorization', comoCliente(2));
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/possui agendamento ativo/);
+  });
+
+  it('agendar fora da agenda da oficina responde 422', async () => {
+    const res = await request(app)
+      .post('/api/cliente/agendar')
+      .set('Authorization', comoCliente(2))
+      .send({ oficina_id: 5, servico_ids: [11], data: '2099-01-05', hora: '03:00', veiculo_id: 1 });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toMatch(/Horário indisponível/);
   });
 });
