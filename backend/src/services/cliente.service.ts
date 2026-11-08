@@ -31,7 +31,7 @@ export interface DadosAvaliacao {
 function normalizarBusca(value: unknown): string {
   return String(value || '')
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
 }
