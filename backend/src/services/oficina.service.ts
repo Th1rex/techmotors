@@ -102,8 +102,34 @@ export function listarBloqueios(oficinaId: number) {
   return db.prepare('SELECT * FROM bloqueios WHERE oficina_id=? ORDER BY data_inicio DESC').all(oficinaId);
 }
 
+// Data e hora como envia o campo datetime-local (AAAA-MM-DDTHH:MM, segundos opcionais;
+// aceita espaço no lugar do "T"). Devolve o instante em milissegundos ou null se for inválida.
+function lerDataHora(valor: unknown): number | null {
+  if (typeof valor !== 'string') return null;
+  const partes = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(valor);
+  if (!partes) return null;
+  const [ano, mes, dia, hora, minuto, segundo] = partes.slice(1).map((p) => Number(p || 0));
+  const instante = new Date(Date.UTC(ano, mes - 1, dia, hora, minuto, segundo));
+  // O Date corrige datas impossíveis (31/02 vira 03/03): só é válida se nada mudou.
+  const igual =
+    instante.getUTCFullYear() === ano &&
+    instante.getUTCMonth() === mes - 1 &&
+    instante.getUTCDate() === dia &&
+    instante.getUTCHours() === hora &&
+    instante.getUTCMinutes() === minuto &&
+    instante.getUTCSeconds() === segundo;
+  return igual ? instante.getTime() : null;
+}
+
 export function criarBloqueio(oficinaId: number, dados: DadosBloqueio): void {
   const { data_inicio, data_fim, motivo } = dados;
+  const inicio = lerDataHora(data_inicio);
+  const fim = lerDataHora(data_fim);
+  if (inicio === null || fim === null) {
+    throw new AppError(422, 'Informe o início e o fim do bloqueio com data e hora válidas.');
+  }
+  if (fim <= inicio) throw new AppError(422, 'O fim do bloqueio deve ser depois do início.');
+
   db.prepare('INSERT INTO bloqueios (oficina_id, data_inicio, data_fim, motivo) VALUES (?, ?, ?, ?)').run(
     oficinaId,
     data_inicio,
