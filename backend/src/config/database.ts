@@ -268,10 +268,12 @@ export function initDatabase() {
 
   migrateServicesToWorkshops();
   migrateAppointmentWorkflow();
+  migrateHorarioUnicoSoParaAtivos();
 }
 
-// Isolado porque a migração do fluxo de atendimento recria a tabela:
-// o SQLite não permite alterar a CHECK constraint de uma coluna existente.
+// Isolado porque as migrações do agendamento recriam a tabela: o SQLite não permite
+// alterar a CHECK constraint de uma coluna nem remover uma UNIQUE declarada na tabela.
+// A unicidade do horário fica no índice parcial idx_agendamentos_horario_ativo.
 function sqlTabelaAgendamentos(nomeTabela: string): string {
   return `
     CREATE TABLE IF NOT EXISTS ${nomeTabela} (
@@ -295,9 +297,39 @@ function sqlTabelaAgendamentos(nomeTabela: string): string {
       FOREIGN KEY (cliente_id) REFERENCES clientes(usuario_id),
       FOREIGN KEY (oficina_id) REFERENCES oficinas(usuario_id),
       FOREIGN KEY (veiculo_id) REFERENCES veiculos(id),
-      FOREIGN KEY (servico_id) REFERENCES catalogo_servicos(id),
-      UNIQUE(oficina_id, data_hora)
+      FOREIGN KEY (servico_id) REFERENCES catalogo_servicos(id)
     );`;
+}
+
+// Procedimento recomendado pelo SQLite para alterar uma tabela: criar a nova, copiar,
+// apagar a antiga e renomear. Precisa rodar dentro de transação e com foreign_keys
+// desligado: com ele ligado o DROP faria um DELETE implícito nas tabelas filhas
+// (avaliações), e o PRAGMA não tem efeito dentro de transação.
+function recriarTabelaAgendamentos(colunas: string, migrationName: string) {
+  const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='agendamentos'").get() as
+    | { seq: number }
+    | undefined;
+
+  db.exec('DROP TABLE IF EXISTS agendamentos_nova');
+  db.exec(sqlTabelaAgendamentos('agendamentos_nova'));
+  db.exec(`INSERT INTO agendamentos_nova (${colunas}) SELECT ${colunas} FROM agendamentos`);
+  db.exec('DROP TABLE agendamentos');
+  db.exec('ALTER TABLE agendamentos_nova RENAME TO agendamentos');
+  // Mantém o AUTOINCREMENT de onde parou, sem reaproveitar ids já usados.
+  if (sequence) {
+    const atualizada = db
+      .prepare("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='agendamentos'")
+      .run(sequence.seq);
+    if (!atualizada.changes) {
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('agendamentos', ?)").run(sequence.seq);
+    }
+  }
+
+  for (const table of ['agendamentos', 'avaliacoes', 'agendamento_fotos', 'agendamento_itens']) {
+    if (db.prepare(`PRAGMA foreign_key_check(${table})`).all().length) {
+      throw new Error(`Migração ${migrationName}: chave estrangeira inválida em ${table}.`);
+    }
+  }
 }
 
 function migrateAppointmentWorkflow() {
@@ -308,35 +340,14 @@ function migrateAppointmentWorkflow() {
     };
     const needsRebuild = !current.sql.includes("'em_andamento'");
 
-    // Procedimento recomendado pelo SQLite para alterar uma tabela: criar a nova,
-    // copiar, apagar a antiga e renomear. Com foreign_keys ligado o DROP faria um
-    // DELETE implícito nas tabelas filhas (avaliações), e o PRAGMA não tem efeito
-    // dentro de transação, por isso é desligado antes.
     db.pragma('foreign_keys = OFF');
     try {
       const transaction = db.transaction(() => {
         if (needsRebuild) {
-          const columns =
-            'id, cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, motivo_cancelamento, valor_estimado, criado_em, atualizado_em';
-          const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='agendamentos'").get() as
-            | { seq: number }
-            | undefined;
-
-          db.exec('DROP TABLE IF EXISTS agendamentos_nova');
-          db.exec(sqlTabelaAgendamentos('agendamentos_nova'));
-          db.exec(`INSERT INTO agendamentos_nova (${columns}) SELECT ${columns} FROM agendamentos`);
-          db.exec('DROP TABLE agendamentos');
-          db.exec('ALTER TABLE agendamentos_nova RENAME TO agendamentos');
-          // Mantém o AUTOINCREMENT de onde parou, sem reaproveitar ids já usados.
-          if (sequence) {
-            db.prepare("UPDATE sqlite_sequence SET seq=MAX(seq, ?) WHERE name='agendamentos'").run(sequence.seq);
-          }
-
-          for (const table of ['agendamentos', 'avaliacoes', 'agendamento_fotos', 'agendamento_itens']) {
-            if (db.prepare(`PRAGMA foreign_key_check(${table})`).all().length) {
-              throw new Error(`Migração ${migrationName}: chave estrangeira inválida em ${table}.`);
-            }
-          }
+          recriarTabelaAgendamentos(
+            'id, cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, motivo_cancelamento, valor_estimado, criado_em, atualizado_em',
+            migrationName
+          );
         }
         db.prepare('INSERT INTO migracoes (nome) VALUES (?)').run(migrationName);
       });
@@ -348,6 +359,45 @@ function migrateAppointmentWorkflow() {
 
   // Número da OS sequencial por oficina (NULL enquanto o atendimento não começa).
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_numero_os ON agendamentos(oficina_id, numero_os)');
+}
+
+// Agendamentos cancelados ou recusados liberam o horário: a unicidade passa a valer só
+// para os demais status. Bancos criados antes desta migração têm UNIQUE(oficina_id, data_hora)
+// declarada na tabela, que só sai recriando a tabela (todos os dados são copiados).
+function migrateHorarioUnicoSoParaAtivos() {
+  const migrationName = 'horario_unico_so_ativos';
+  const sqlIndiceHorario = `CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_horario_ativo
+    ON agendamentos(oficina_id, data_hora) WHERE status NOT IN ('cancelado','recusado')`;
+
+  if (!db.prepare('SELECT nome FROM migracoes WHERE nome=?').get(migrationName)) {
+    const current = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='agendamentos'").get() as {
+      sql: string;
+    };
+    const needsRebuild = /UNIQUE\s*\(\s*oficina_id\s*,\s*data_hora\s*\)/i.test(current.sql);
+
+    db.pragma('foreign_keys = OFF');
+    try {
+      const transaction = db.transaction(() => {
+        if (needsRebuild) {
+          recriarTabelaAgendamentos(
+            'id, cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, motivo_cancelamento, valor_estimado, numero_os, defeito_reclamado, descricao_servicos, iniciado_em, concluido_em, criado_em, atualizado_em',
+            migrationName
+          );
+          // Recriar a tabela apaga os índices dela.
+          db.exec(
+            'CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_numero_os ON agendamentos(oficina_id, numero_os)'
+          );
+        }
+        db.exec(sqlIndiceHorario);
+        db.prepare('INSERT INTO migracoes (nome) VALUES (?)').run(migrationName);
+      });
+      transaction();
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+  }
+
+  db.exec(sqlIndiceHorario);
 }
 
 function migrateServicesToWorkshops() {

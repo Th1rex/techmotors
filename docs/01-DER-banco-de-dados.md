@@ -84,7 +84,7 @@
 │  descricao_servicos (defeito constatado / serviços)           │
 │  iniciado_em, concluido_em                                    │
 │  criado_em, atualizado_em                                     │
-│  UNIQUE(oficina_id, data_hora)                                │
+│  UNIQUE(oficina_id, data_hora) parcial: só status ativos      │
 │  UNIQUE(oficina_id, numero_os)                                │
 └───────────────────────────────────────────────────────────────┘
 
@@ -151,7 +151,7 @@
 
 ## Regras de Negócio Implementadas no Banco
 
-1. **Unicidade de horário**: `UNIQUE(oficina_id, data_hora)` — impede agendamentos duplicados no mesmo slot
+1. **Unicidade de horário**: índice único parcial `idx_agendamentos_horario_ativo` em `(oficina_id, data_hora)` `WHERE status NOT IN ('cancelado','recusado')` — impede dois agendamentos ativos no mesmo slot, mas libera o horário de um agendamento cancelado ou recusado
 2. **Uma avaliação por agendamento**: `agendamento_id UNIQUE` em avaliacoes
 3. **Favorito único**: `UNIQUE(cliente_id, oficina_id)` — impede favoritar a mesma oficina duas vezes
 4. **Status controlado**: CHECK constraints garantem valores válidos

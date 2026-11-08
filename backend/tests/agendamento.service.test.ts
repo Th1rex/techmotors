@@ -184,3 +184,34 @@ describe('cancelar pelo cliente', () => {
     expect(erroDe(() => agendamentoService.cancelarPeloCliente(3, id)).status).toBe(400);
   });
 });
+
+describe('horário liberado por cancelamento ou recusa', () => {
+  it('cancelar e reagendar o mesmo horário funciona', () => {
+    const data = dataDaqui(10);
+    const primeiro = agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00'));
+    agendamentoService.cancelarPeloCliente(CLIENTE, Number(primeiro));
+    expect(agendamentoService.listarHorariosLivres(OFICINA, data, 60)).toContain('10:00');
+
+    const segundo = agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00'));
+
+    const noHorario = db
+      .prepare('SELECT id, status FROM agendamentos WHERE oficina_id=? AND data_hora=? ORDER BY id')
+      .all(OFICINA, `${data} 10:00:00`);
+    expect(noHorario).toEqual([
+      { id: Number(primeiro), status: 'cancelado' },
+      { id: Number(segundo), status: 'solicitado' },
+    ]);
+  });
+
+  it('horário de agendamento recusado pela oficina também pode ser reagendado', () => {
+    const data = dataDaqui(11);
+    criarAgendamento('recusado', data, '14:00');
+    expect(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '14:00'))).not.toThrow();
+  });
+
+  it('o banco continua impedindo dois agendamentos ativos no mesmo horário', () => {
+    const data = dataDaqui(12);
+    criarAgendamento('solicitado', data, '15:00');
+    expect(() => criarAgendamento('confirmado', data, '15:00')).toThrow(/UNIQUE constraint failed/);
+  });
+});
