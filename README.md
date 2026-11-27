@@ -183,6 +183,7 @@ Para conferir as versões instaladas:
 
 ```bash
 node -v
+npm -v
 git --version
 ```
 
@@ -191,7 +192,7 @@ git --version
 Abra o terminal **sem** ser como administrador e clone o projeto numa pasta comum (por exemplo, Documentos). No Windows, **não** clone dentro de `C:\Windows\System32`, que é a pasta onde o PowerShell abre quando é executado como administrador.
 
 ```bash
-git clone https://github.com/Th1rex/techmotors.git
+git clone https://github.com/Eduardosnt/techmotors.git
 cd techmotors/backend
 npm install
 ```
@@ -206,7 +207,7 @@ Ainda dentro da pasta `backend`, copie `.env.example` para `.env`:
 cp .env.example .env
 ```
 
-No Prompt de Comando (cmd) do Windows, use `copy .env.example .env`.
+No Prompt de Comando (cmd) do Windows, use `copy .env.example .env`. No PowerShell, use `Copy-Item .env.example .env`.
 
 O `JWT_SECRET` é **obrigatório**: o servidor não inicia sem ele. Para testar localmente, o valor que vem no `.env.example` já funciona; em produção, troque por uma string longa e aleatória. `EMAIL_USER` e `EMAIL_PASS` só são necessários para o envio do e-mail de recuperação de senha.
 
@@ -269,8 +270,10 @@ O Lefthook roda automaticamente no `pre-commit`:
 
 Para instalar os hooks após clonar:
 ```bash
-npx lefthook install
+npx --prefix backend lefthook install
 ```
+
+Execute o comando na raiz do repositório (`techmotors`).
 
 ## Contas de Teste
 

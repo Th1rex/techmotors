@@ -4,7 +4,7 @@ Guia para configurar o ambiente local e contribuir com o projeto.
 
 ## Pré-requisitos
 
-- **Node.js** 18+ ([download](https://nodejs.org))
+- **Node.js** 22.5+ ([download](https://nodejs.org))
 - **Git** ([download](https://git-scm.com))
 - Editor com suporte a EditorConfig (VS Code, IntelliJ, etc.)
 
@@ -13,9 +13,18 @@ Guia para configurar o ambiente local e contribuir com o projeto.
 ### 1. Clonar o repositório
 
 ```bash
-git clone <url-do-repositorio>
+git clone https://github.com/Eduardosnt/techmotors.git
 cd techmotors
 ```
+
+Confirme a versão do Node antes de continuar:
+
+```bash
+node --version
+npm --version
+```
+
+O Node deve ser `22.5.0` ou superior, pois o projeto usa `node:sqlite`.
 
 ### 2. Instalar dependências
 
@@ -28,6 +37,12 @@ npm install
 
 ```bash
 cp .env.example .env
+```
+
+No PowerShell do Windows, use:
+
+```powershell
+Copy-Item .env.example .env
 ```
 
 Edite o `.env` e preencha **obrigatoriamente**:
@@ -44,21 +59,25 @@ Edite o `.env` e preencha **obrigatoriamente**:
 
 ⚠️ O servidor **não inicia** sem `JWT_SECRET`. Isso é intencional para evitar chaves hardcoded em produção.
 
-### 4. Instalar git hooks
+### 4. Instalar git hooks (opcional)
 
 ```bash
-npx lefthook install
+cd ..
+npx --prefix backend lefthook install
 ```
 
-Isso configura o hook `pre-commit` que roda lint, format check e typecheck automaticamente.
+Execute esse comando na raiz do repositório (`techmotors`). Ele configura o
+hook `pre-commit`, que roda lint, format check e typecheck automaticamente.
 
 ### 5. Iniciar o servidor
 
 ```bash
+cd backend
 npm run dev
 ```
 
-O servidor sobe em `http://localhost:3000` com hot-reload via ts-node.
+O comando deve ser executado dentro de `backend`. O servidor sobe em
+`http://localhost:3000` com hot-reload via ts-node.
 
 ### 6. Verificar que está funcionando
 
@@ -153,4 +172,4 @@ backend/src/
 | `JWT_SECRET não definido` | Crie o `.env` com a variável preenchida |
 | `EADDRINUSE :3000` | Outra instância rodando. Mate o processo ou mude a PORT |
 | `database is locked` | Feche conexões abertas (ex: DB Browser) |
-| Lefthook não roda | Execute `npx lefthook install` na raiz |
+| Lefthook não roda | Execute `npx --prefix backend lefthook install` na raiz |
