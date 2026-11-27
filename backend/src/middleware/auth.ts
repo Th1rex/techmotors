@@ -11,6 +11,9 @@ if (!JWT_SECRET) {
 // Re-export como string garantida para uso interno
 const SECRET: string = JWT_SECRET;
 
+/**
+ * Dados do usuário autenticado extraídos do payload do token JWT no TechMotors.
+ */
 export interface AuthUser {
   id: number;
   nome: string;
@@ -19,14 +22,32 @@ export interface AuthUser {
   status: string;
 }
 
+/**
+ * Extensão da requisição Express contendo os dados do usuário autenticado após validação do JWT.
+ */
 export interface AuthRequest extends Request {
   user?: AuthUser;
 }
 
+/**
+ * Gera um token JWT assinado com validade de 24 horas para manter a sessão do usuário no TechMotors.
+ *
+ * @param user Objeto com os dados de identificação, perfil (`cliente`, `oficina` ou `admin`) e status do usuário.
+ * @returns Token JWT assinado pronto para envio no cabeçalho `Authorization: Bearer`.
+ */
 export function gerarToken(user: AuthUser): string {
   return jwt.sign(user as object, SECRET, { expiresIn: '24h' });
 }
 
+/**
+ * Middleware Express que valida o token JWT no cabeçalho `Authorization` e verifica no banco SQLite
+ * se a conta do usuário ainda existe e não foi bloqueada por um administrador.
+ *
+ * @param req Objeto da requisição Express onde os dados decodificados serão anexados em `req.user`.
+ * @param res Objeto da resposta Express utilizado para retornar erro 401 ou 403 quando a autenticação falhar.
+ * @param next Callback para avançar ao próximo middleware ou controlador da rota autenticada.
+ * @returns Sem retorno direto; interrompe a requisição com JSON de erro ou chama `next()`.
+ */
 export function autenticar(req: AuthRequest, res: Response, next: NextFunction): void {
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (!token) {
@@ -35,6 +56,7 @@ export function autenticar(req: AuthRequest, res: Response, next: NextFunction):
   }
   try {
     const decoded = jwt.verify(token, SECRET) as unknown as AuthUser;
+    // Revalida o status da conta diretamente no banco para bloquear imediatamente usuários suspensos mesmo com token válido
     const user = db.prepare('SELECT status FROM usuarios WHERE id=?').get(decoded.id) as { status: string } | undefined;
     if (!user) {
       res.status(401).json({ error: 'Conta não encontrada.' });
@@ -51,6 +73,13 @@ export function autenticar(req: AuthRequest, res: Response, next: NextFunction):
   }
 }
 
+/**
+ * Cria um middleware de controle de acesso baseado em perfil (RBAC) que restringe a rota
+ * apenas aos tipos de usuário especificados (`cliente`, `oficina` ou `admin`).
+ *
+ * @param tipos Lista de perfis permitidos para acessar o recurso.
+ * @returns Middleware Express que valida `req.user.tipo` e retorna 401/403 caso o acesso não seja autorizado.
+ */
 export function exigirTipo(...tipos: string[]) {
   return (req: AuthRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {

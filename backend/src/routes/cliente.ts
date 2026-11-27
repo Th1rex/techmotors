@@ -8,7 +8,15 @@ import * as clienteService from '../services/cliente.service';
 const router = Router();
 router.use(autenticar, exigirTipo('cliente'));
 
-// GET /api/cliente/home
+/**
+ * GET /api/cliente/home
+ * Carrega a tela inicial do cliente com as categorias de serviços disponíveis e a lista de oficinas
+ * aprovadas em destaque, calculando a distância em quilômetros quando latitude e longitude são informadas.
+ *
+ * @param req Requisição autenticada com `lat` e `lng` opcionais na query string.
+ * @param res Resposta HTTP com `{ oficinas, categorias, usuario }`.
+ * @returns Dados da vitrine inicial do cliente.
+ */
 router.get(
   '/home',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -17,7 +25,15 @@ router.get(
   })
 );
 
-// GET /api/cliente/busca
+/**
+ * GET /api/cliente/busca
+ * Pesquisa oficinas aprovadas filtrando por termo livre (`q`, insensível a acentos), categoria de serviço
+ * e cidade, ordenando por proximidade geográfica quando as coordenadas do cliente estão disponíveis.
+ *
+ * @param req Requisição contendo os filtros `q`, `categoria`, `cidade`, `lat` e `lng` na query string.
+ * @param res Resposta HTTP com `{ oficinas }`.
+ * @returns Lista de oficinas que atendem aos critérios de busca.
+ */
 router.get(
   '/busca',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -32,7 +48,16 @@ router.get(
   })
 );
 
-// GET /api/cliente/oficina/:id
+/**
+ * GET /api/cliente/oficina/:id
+ * Obtém o perfil público detalhado de uma oficina aprovada, incluindo catálogo de serviços ativos,
+ * horários de disponibilidade semanal e avaliações recentes visíveis.
+ *
+ * @param req Requisição contendo o `id` da oficina nos parâmetros de rota.
+ * @param res Resposta HTTP com `{ oficina, servicos, disponibilidade, avaliacoes }`.
+ * @returns Dados completos da oficina para exibição e início do agendamento.
+ * @throws {AppError} 404 caso a oficina não exista ou não esteja aprovada.
+ */
 router.get(
   '/oficina/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -40,7 +65,14 @@ router.get(
   })
 );
 
-// GET /api/cliente/oficina/:id/avaliacoes - todas as avaliações
+/**
+ * GET /api/cliente/oficina/:id/avaliacoes
+ * Lista todas as avaliações públicas (visíveis) recebidas por uma oficina específica.
+ *
+ * @param req Requisição contendo o `id` da oficina nos parâmetros de rota.
+ * @param res Resposta HTTP com `{ avaliacoes }`.
+ * @returns Lista completa de avaliações da oficina.
+ */
 router.get(
   '/oficina/:id/avaliacoes',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -48,7 +80,16 @@ router.get(
   })
 );
 
-// GET /api/cliente/horarios
+/**
+ * GET /api/cliente/horarios
+ * Calcula os horários disponíveis (slots de 30 em 30 minutos) de uma oficina para uma data específica,
+ * descontando bloqueios de agenda, expediente do dia da semana e conflitos com a duração do serviço escolhido.
+ *
+ * @param req Requisição contendo `oficina_id`, `data` (`AAAA-MM-DD`) e `duracao` (em minutos) na query string.
+ * @param res Resposta HTTP com `{ slots: string[] }`.
+ * @returns Lista de horários livres no formato `HH:MM`.
+ * @throws {AppError} 400 caso `oficina_id` ou `data` não sejam fornecidos.
+ */
 router.get(
   '/horarios',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -61,7 +102,16 @@ router.get(
   })
 );
 
-// POST /api/cliente/agendar
+/**
+ * POST /api/cliente/agendar
+ * Registra uma nova solicitação de agendamento de serviço automotivo após validar propriedade do veículo,
+ * expediente da oficina, ausência de bloqueios na data e disponibilidade do intervalo de horário.
+ *
+ * @param req Requisição autenticada contendo `oficina_id`, `veiculo_id`, `oficina_servico_id`, `data_hora` e `observacoes`.
+ * @param res Resposta HTTP 201 com `{ id, message }`.
+ * @returns Identificador do agendamento criado.
+ * @throws {AppError} 400/403/404/409 caso o horário esteja indisponível, o veículo pertença a outro cliente ou os dados sejam inválidos.
+ */
 router.post(
   '/agendar',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -70,7 +120,14 @@ router.post(
   })
 );
 
-// GET /api/cliente/agendamentos
+/**
+ * GET /api/cliente/agendamentos
+ * Lista todos os agendamentos realizados pelo cliente autenticado, ordenados do mais recente ao mais antigo.
+ *
+ * @param req Requisição autenticada do cliente.
+ * @param res Resposta HTTP com `{ agendamentos }`.
+ * @returns Lista de agendamentos com dados de oficina, veículo, serviço e avaliação associada.
+ */
 router.get(
   '/agendamentos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -78,7 +135,16 @@ router.get(
   })
 );
 
-// POST /api/cliente/cancelar/:id
+/**
+ * POST /api/cliente/cancelar/:id
+ * Cancela um agendamento pertencente ao cliente autenticado (desde que ainda esteja como `solicitado`
+ * ou `confirmado`), liberando imediatamente o horário na agenda da oficina e notificando o estabelecimento.
+ *
+ * @param req Requisição contendo o `id` do agendamento na rota e o `motivo` opcional no corpo JSON.
+ * @param res Resposta HTTP confirmando o cancelamento.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o agendamento já estiver em andamento/finalizado ou 404 se não pertencer ao cliente.
+ */
 router.post(
   '/cancelar/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -87,7 +153,14 @@ router.post(
   })
 );
 
-// GET /api/cliente/veiculos
+/**
+ * GET /api/cliente/veiculos
+ * Lista todos os veículos cadastrados na garagem do cliente autenticado.
+ *
+ * @param req Requisição autenticada do cliente.
+ * @param res Resposta HTTP com `{ veiculos }`.
+ * @returns Lista de veículos do cliente.
+ */
 router.get(
   '/veiculos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -95,7 +168,16 @@ router.get(
   })
 );
 
-// POST /api/cliente/veiculos
+/**
+ * POST /api/cliente/veiculos
+ * Cadastra um novo veículo para o cliente autenticado, validando marca, modelo, ano e formato da placa
+ * (padrão antigo `ABC-1234` ou Mercosul `ABC1D23`).
+ *
+ * @param req Requisição contendo `marca`, `modelo`, `ano`, `placa` e `cor` no corpo JSON.
+ * @param res Resposta HTTP 201 confirmando o cadastro.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 para placa/ano inválidos ou 409 se a placa já estiver registrada no sistema.
+ */
 router.post(
   '/veiculos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -104,7 +186,15 @@ router.post(
   })
 );
 
-// PUT /api/cliente/veiculos/:id
+/**
+ * PUT /api/cliente/veiculos/:id
+ * Atualiza os dados de um veículo pertencente ao cliente autenticado.
+ *
+ * @param req Requisição contendo o `id` do veículo na rota e os novos dados no corpo JSON.
+ * @param res Resposta HTTP confirmando a atualização.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 para dados inválidos, 404 se o veículo não pertencer ao cliente ou 409 para placa duplicada.
+ */
 router.put(
   '/veiculos/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -113,7 +203,16 @@ router.put(
   })
 );
 
-// DELETE /api/cliente/veiculos/:id
+/**
+ * DELETE /api/cliente/veiculos/:id
+ * Remove um veículo da garagem do cliente autenticado, impedindo a exclusão caso existam
+ * agendamentos vinculados ao veículo para preservar o histórico de atendimentos.
+ *
+ * @param req Requisição contendo o `id` do veículo nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a remoção.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o veículo possuir agendamentos vinculados ou 404 se não pertencer ao cliente.
+ */
 router.delete(
   '/veiculos/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -122,7 +221,16 @@ router.delete(
   })
 );
 
-// POST /api/cliente/avaliar
+/**
+ * POST /api/cliente/avaliar
+ * Registra a avaliação do cliente (nota de 1 a 5 estrelas e comentário opcional) para um atendimento
+ * já `concluido`, recalculando a média de avaliações da oficina e enviando notificação ao estabelecimento.
+ *
+ * @param req Requisição contendo `agendamento_id`, `nota` e `comentario` no corpo JSON.
+ * @param res Resposta HTTP confirmando o envio da avaliação.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 para nota inválida/atendimento não concluído, 404 se agendamento inválido ou 409 se já avaliado.
+ */
 router.post(
   '/avaliar',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -133,7 +241,14 @@ router.post(
 
 // ─── FAVORITOS ──────────────────────────────────────
 
-// GET /api/cliente/favoritos
+/**
+ * GET /api/cliente/favoritos
+ * Lista todas as oficinas mecânicas marcadas como favoritas pelo cliente autenticado.
+ *
+ * @param req Requisição autenticada do cliente.
+ * @param res Resposta HTTP com `{ favoritos }`.
+ * @returns Lista de oficinas favoritas do cliente.
+ */
 router.get(
   '/favoritos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -141,7 +256,14 @@ router.get(
   })
 );
 
-// POST /api/cliente/favoritos/:oficina_id
+/**
+ * POST /api/cliente/favoritos/:oficina_id
+ * Adiciona uma oficina mecânica à lista de favoritos do cliente autenticado.
+ *
+ * @param req Requisição contendo o `oficina_id` nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a adição aos favoritos.
+ * @returns Mensagem de confirmação.
+ */
 router.post(
   '/favoritos/:oficina_id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -150,7 +272,14 @@ router.post(
   })
 );
 
-// DELETE /api/cliente/favoritos/:oficina_id
+/**
+ * DELETE /api/cliente/favoritos/:oficina_id
+ * Remove uma oficina mecânica da lista de favoritos do cliente autenticado.
+ *
+ * @param req Requisição contendo o `oficina_id` nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a remoção dos favoritos.
+ * @returns Mensagem de confirmação.
+ */
 router.delete(
   '/favoritos/:oficina_id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -159,7 +288,14 @@ router.delete(
   })
 );
 
-// GET /api/cliente/favorito/:oficina_id — check if favorited
+/**
+ * GET /api/cliente/favorito/:oficina_id
+ * Verifica se uma oficina específica já está marcada como favorita pelo cliente autenticado.
+ *
+ * @param req Requisição contendo o `oficina_id` nos parâmetros de rota.
+ * @param res Resposta HTTP com `{ favoritado: boolean }`.
+ * @returns Indicador booleano de favoritismo.
+ */
 router.get(
   '/favorito/:oficina_id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -169,7 +305,15 @@ router.get(
 
 // ─── HISTÓRICO DE SERVIÇOS ──────────────────────────
 
-// GET /api/cliente/historico
+/**
+ * GET /api/cliente/historico
+ * Lista o histórico de serviços automotivos concluídos do cliente autenticado, permitindo
+ * filtrar opcionalmente por um veículo específico (`veiculo_id`).
+ *
+ * @param req Requisição contendo o filtro opcional `veiculo_id` na query string.
+ * @param res Resposta HTTP com `{ historico }`.
+ * @returns Lista de serviços concluídos com dados da oficina, veículo e avaliação.
+ */
 router.get(
   '/historico',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -180,7 +324,15 @@ router.get(
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
-// GET /api/cliente/notificacoes
+/**
+ * GET /api/cliente/notificacoes
+ * Retorna as últimas notificações do cliente autenticado (confirmações, início/conclusão de serviço,
+ * recusas ou cancelamentos) juntamente com o contador de não lidas.
+ *
+ * @param req Requisição autenticada do cliente.
+ * @param res Resposta HTTP com `{ notificacoes, nao_lidas }`.
+ * @returns Lista de notificações e total de itens não lidos.
+ */
 router.get(
   '/notificacoes',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -188,7 +340,14 @@ router.get(
   })
 );
 
-// POST /api/cliente/notificacoes/ler — marca todas como lidas
+/**
+ * POST /api/cliente/notificacoes/ler
+ * Marca todas as notificações do cliente autenticado como lidas.
+ *
+ * @param req Requisição autenticada do cliente.
+ * @param res Resposta HTTP confirmando a atualização.
+ * @returns Mensagem de confirmação.
+ */
 router.post(
   '/notificacoes/ler',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -197,7 +356,14 @@ router.post(
   })
 );
 
-// POST /api/cliente/notificacoes/ler/:id — marca uma como lida
+/**
+ * POST /api/cliente/notificacoes/ler/:id
+ * Marca uma notificação específica do cliente autenticado como lida.
+ *
+ * @param req Requisição contendo o `id` da notificação nos parâmetros de rota.
+ * @param res Resposta HTTP de confirmação.
+ * @returns Objeto `{ message: 'OK' }`.
+ */
 router.post(
   '/notificacoes/ler/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -208,7 +374,16 @@ router.post(
 
 // ─── COMPROVANTE / RECIBO ───────────────────────────
 
-// GET /api/cliente/comprovante/:agendamento_id
+/**
+ * GET /api/cliente/comprovante/:id
+ * Recupera os dados completos do comprovante/Ordem de Serviço de um agendamento do cliente
+ * (incluindo CPF mascarado conforme LGPD, dados da oficina, veículo, registro técnico, fotos, itens e totais).
+ *
+ * @param req Requisição contendo o `id` do agendamento nos parâmetros de rota.
+ * @param res Resposta HTTP com `{ comprovante }`.
+ * @returns Dados consolidados do comprovante para visualização e impressão.
+ * @throws {AppError} 404 caso o agendamento não exista ou não pertença ao cliente autenticado.
+ */
 router.get(
   '/comprovante/:id',
   capturarErros((req: AuthRequest, res: Response) => {

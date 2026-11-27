@@ -13,6 +13,11 @@ import * as oficinaService from '../services/oficina.service';
 const router = Router();
 router.use(autenticar, exigirTipo('oficina'));
 
+/**
+ * Instância do Multer configurada para upload de fotos de vistoria e atendimento do veículo na oficina.
+ * Armazena os arquivos com UUID v4 criptograficamente aleatório para impedir enumeração de URLs contendo placas,
+ * limitando o tamanho a 8 MB e restringindo os formatos a JPG, PNG e WebP.
+ */
 const uploadFotoAtendimento = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, agendamentoService.PASTA_FOTOS_ATENDIMENTO),
@@ -27,7 +32,16 @@ const uploadFotoAtendimento = multer({
   },
 });
 
-// GET /api/oficina/status
+/**
+ * GET /api/oficina/status
+ * Consulta o status cadastral atual da oficina autenticada (`pendente`, `aprovado` ou `rejeitado`),
+ * permitindo que o frontend exiba a tela de aguardo antes da aprovação pelo administrador.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ oficina }`.
+ * @returns Dados básicos e status de aprovação da oficina.
+ * @throws {AppError} 404 caso o registro da oficina não seja encontrado.
+ */
 router.get(
   '/status',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -35,7 +49,10 @@ router.get(
   })
 );
 
-// As rotas abaixo exigem oficina aprovada pelo administrador.
+/**
+ * Middleware de barreira que bloqueia todas as rotas operacionais abaixo caso a oficina
+ * ainda não tenha sido aprovada por um administrador (retornando HTTP 403).
+ */
 router.use(
   capturarErros((req: AuthRequest, _res: Response, next: NextFunction) => {
     oficinaService.exigirOficinaAprovada(req.user!.id);
@@ -43,7 +60,15 @@ router.use(
   })
 );
 
-// GET /api/oficina/perfil
+/**
+ * GET /api/oficina/perfil
+ * Retorna os dados comerciais completos da oficina aprovada (CNPJ, endereço, telefone,
+ * coordenadas geográficas, descrição e horários de funcionamento).
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ perfil }`.
+ * @returns Perfil comercial completo da oficina.
+ */
 router.get(
   '/perfil',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -51,7 +76,14 @@ router.get(
   })
 );
 
-// PUT /api/oficina/perfil
+/**
+ * PUT /api/oficina/perfil
+ * Atualiza os dados comerciais e de localização da oficina autenticada.
+ *
+ * @param req Requisição contendo os campos do perfil comercial no corpo JSON.
+ * @param res Resposta HTTP confirmando a atualização.
+ * @returns Mensagem de confirmação.
+ */
 router.put(
   '/perfil',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -60,7 +92,15 @@ router.put(
   })
 );
 
-// GET /api/oficina/agenda
+/**
+ * GET /api/oficina/agenda
+ * Lista os agendamentos ativos da semana selecionada juntamente com a grade de disponibilidade
+ * diária e os bloqueios de datas da oficina para montagem da agenda semanal visual.
+ *
+ * @param req Requisição contendo a data inicial opcional `inicio` (`AAAA-MM-DD`) na query string.
+ * @param res Resposta HTTP com `{ inicio, fim, agendamentos, disponibilidade, bloqueios }`.
+ * @returns Dados consolidados da semana para renderização da agenda.
+ */
 router.get(
   '/agenda',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -68,7 +108,15 @@ router.get(
   })
 );
 
-// GET /api/oficina/solicitacoes
+/**
+ * GET /api/oficina/solicitacoes
+ * Lista todos os agendamentos da oficina autenticada, permitindo filtrar opcionalmente por status
+ * (`solicitado`, `confirmado`, `em_andamento`, `concluido`, `cancelado` ou `recusado`).
+ *
+ * @param req Requisição contendo o filtro opcional `status` na query string.
+ * @param res Resposta HTTP com `{ agendamentos }`.
+ * @returns Lista de solicitações de agendamento com dados de cliente, veículo e serviço.
+ */
 router.get(
   '/solicitacoes',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -77,7 +125,16 @@ router.get(
   })
 );
 
-// GET /api/oficina/quadro — agendamentos agrupados nas colunas do fluxo de atendimento
+/**
+ * GET /api/oficina/quadro
+ * Retorna os agendamentos da oficina agrupados nas quatro colunas do quadro Kanban de atendimento
+ * (`demanda`, `confirmados`, `em_andamento` e `concluidos`), enriquecidos com contadores de fotos,
+ * itens e valores da Ordem de Serviço.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com as listas agrupadas por etapa do fluxo.
+ * @returns Estrutura de colunas do quadro Kanban da oficina.
+ */
 router.get(
   '/quadro',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -85,7 +142,17 @@ router.get(
   })
 );
 
-// POST /api/oficina/solicitacoes/:id/acao — avança o agendamento no fluxo de atendimento
+/**
+ * POST /api/oficina/solicitacoes/:id/acao
+ * Executa uma transição de estado no fluxo de atendimento do agendamento (`confirmar`, `recusar`,
+ * `iniciar`, `concluir` ou `cancelar`), validando se a transição é permitida a partir do status atual,
+ * liberando o horário em caso de recusa/cancelamento e notificando o cliente.
+ *
+ * @param req Requisição contendo o `id` do agendamento na rota e `{ acao, motivo }` no corpo JSON.
+ * @param res Resposta HTTP com `{ message, status }`.
+ * @returns Novo status aplicado ao agendamento.
+ * @throws {AppError} 400 se a ação/transição for inválida ou 404 se o agendamento não pertencer à oficina.
+ */
 router.post(
   '/solicitacoes/:id/acao',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -99,7 +166,14 @@ router.post(
   })
 );
 
-// GET /api/oficina/disponibilidade
+/**
+ * GET /api/oficina/disponibilidade
+ * Lista a configuração de expediente e capacidade simultânea de atendimento para cada dia da semana (0 a 6).
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ disponibilidade }`.
+ * @returns Grade semanal de horários e vagas por dia.
+ */
 router.get(
   '/disponibilidade',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -107,7 +181,16 @@ router.get(
   })
 );
 
-// PUT /api/oficina/disponibilidade
+/**
+ * PUT /api/oficina/disponibilidade
+ * Substitui de forma transacional a grade semanal de disponibilidade de horários e capacidade
+ * por intervalo da oficina autenticada.
+ *
+ * @param req Requisição contendo o array `dias` no corpo JSON.
+ * @param res Resposta HTTP confirmando a atualização da grade.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 caso a lista de dias não seja informada.
+ */
 router.put(
   '/disponibilidade',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -116,7 +199,14 @@ router.put(
   })
 );
 
-// GET /api/oficina/bloqueios
+/**
+ * GET /api/oficina/bloqueios
+ * Lista os períodos de bloqueio de agenda (feriados, férias ou manutenção) cadastrados pela oficina.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ bloqueios }`.
+ * @returns Lista de bloqueios ordenados por data de início.
+ */
 router.get(
   '/bloqueios',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -124,7 +214,16 @@ router.get(
   })
 );
 
-// POST /api/oficina/bloqueios
+/**
+ * POST /api/oficina/bloqueios
+ * Registra um novo período de bloqueio de datas na agenda da oficina, impedindo novos agendamentos
+ * de clientes no intervalo de `data_inicio` até `data_fim`.
+ *
+ * @param req Requisição contendo `data_inicio`, `data_fim` e `motivo` no corpo JSON.
+ * @param res Resposta HTTP confirmando o bloqueio.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se as datas forem inválidas ou se a data final for anterior à inicial.
+ */
 router.post(
   '/bloqueios',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -133,7 +232,14 @@ router.post(
   })
 );
 
-// DELETE /api/oficina/bloqueios/:id
+/**
+ * DELETE /api/oficina/bloqueios/:id
+ * Remove um bloqueio de datas da agenda da oficina autenticada.
+ *
+ * @param req Requisição contendo o `id` do bloqueio nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a remoção.
+ * @returns Mensagem de confirmação.
+ */
 router.delete(
   '/bloqueios/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -142,7 +248,14 @@ router.delete(
   })
 );
 
-// GET /api/oficina/servicos
+/**
+ * GET /api/oficina/servicos
+ * Lista todos os serviços próprios cadastrados pela oficina autenticada e as categorias sugeridas.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ servicos, categorias }`.
+ * @returns Catálogo próprio de serviços e categorias da oficina.
+ */
 router.get(
   '/servicos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -150,7 +263,16 @@ router.get(
   })
 );
 
-// POST /api/oficina/servicos
+/**
+ * POST /api/oficina/servicos
+ * Cadastra um novo serviço próprio no catálogo da oficina com nome, categoria, descrição,
+ * preço e duração estimada em minutos.
+ *
+ * @param req Requisição contendo `nome`, `categoria`, `descricao`, `preco` e `duracao_minutos` no corpo JSON.
+ * @param res Resposta HTTP 201 confirmando o cadastro do serviço.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 para campos inválidos ou 409 caso já exista um serviço com o mesmo nome na oficina.
+ */
 router.post(
   '/servicos',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -159,7 +281,15 @@ router.post(
   })
 );
 
-// PUT /api/oficina/servicos/:id
+/**
+ * PUT /api/oficina/servicos/:id
+ * Atualiza os dados, preço, duração ou status ativo/inativo de um serviço próprio da oficina.
+ *
+ * @param req Requisição contendo o `id` do serviço na rota e os dados atualizados no corpo JSON.
+ * @param res Resposta HTTP confirmando a atualização.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 para dados inválidos, 404 se o serviço não pertencer à oficina ou 409 para nome duplicado.
+ */
 router.put(
   '/servicos/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -168,7 +298,16 @@ router.put(
   })
 );
 
-// DELETE /api/oficina/servicos/:id
+/**
+ * DELETE /api/oficina/servicos/:id
+ * Remove um serviço do catálogo da oficina, bloqueando a exclusão caso já existam agendamentos
+ * vinculados a ele (orientando a oficina a apenas desativá-lo para preservar o histórico).
+ *
+ * @param req Requisição contendo o `id` do serviço nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a remoção.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o serviço possuir agendamentos vinculados ou 404 se não pertencer à oficina.
+ */
 router.delete(
   '/servicos/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -177,7 +316,15 @@ router.delete(
   })
 );
 
-// GET /api/oficina/metricas/exportar
+/**
+ * GET /api/oficina/metricas/exportar
+ * Exporta o relatório gerencial de métricas, receitas, serviços mais agendados e histórico de atendimentos
+ * da oficina em formato CSV com BOM UTF-8 (`\uFEFF`).
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com anexo `techmotors-metricas-oficina.csv`.
+ * @returns Arquivo CSV para download.
+ */
 router.get(
   '/metricas/exportar',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -190,7 +337,15 @@ router.get(
   })
 );
 
-// GET /api/oficina/metricas
+/**
+ * GET /api/oficina/metricas
+ * Calcula os indicadores operacionais e financeiros da oficina: atendimentos de hoje/mês,
+ * receita total e mensal, avaliações, ranking de serviços mais procurados e próximos compromissos.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com os indicadores calculados.
+ * @returns Objeto de métricas do dashboard da oficina.
+ */
 router.get(
   '/metricas',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -198,7 +353,14 @@ router.get(
   })
 );
 
-// GET /api/oficina/historico — atendimentos concluídos
+/**
+ * GET /api/oficina/historico
+ * Lista todos os atendimentos já concluídos pela oficina, incluindo avaliação atribuída pelo cliente.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ historico }`.
+ * @returns Histórico de atendimentos concluídos.
+ */
 router.get(
   '/historico',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -206,7 +368,15 @@ router.get(
   })
 );
 
-// GET /api/oficina/notificacoes
+/**
+ * GET /api/oficina/notificacoes
+ * Lista as últimas notificações internas da oficina (novos agendamentos, cancelamentos, avaliações e aprovação)
+ * e a contagem de itens não lidos.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP com `{ notificacoes, nao_lidas }`.
+ * @returns Lista de notificações e total não lido.
+ */
 router.get(
   '/notificacoes',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -214,7 +384,14 @@ router.get(
   })
 );
 
-// POST /api/oficina/notificacoes/ler
+/**
+ * POST /api/oficina/notificacoes/ler
+ * Marca todas as notificações pendentes da oficina autenticada como lidas.
+ *
+ * @param req Requisição autenticada da oficina.
+ * @param res Resposta HTTP de confirmação.
+ * @returns Objeto `{ message: 'OK' }`.
+ */
 router.post(
   '/notificacoes/ler',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -223,7 +400,16 @@ router.post(
   })
 );
 
-// GET /api/oficina/agendamento/:id — detalhes de um agendamento e registro do atendimento
+/**
+ * GET /api/oficina/agendamento/:id
+ * Carrega o dossiê completo de atendimento de um agendamento da oficina, incluindo dados do cliente e veículo,
+ * diagnóstico técnico, fotos anexadas, itens lançados e totais financeiros calculados.
+ *
+ * @param req Requisição contendo o `id` do agendamento nos parâmetros de rota.
+ * @param res Resposta HTTP com `{ agendamento, registro, fotos, itens, totais, editavel, os_disponivel }`.
+ * @returns Detalhes completos do atendimento.
+ * @throws {AppError} 404 caso o agendamento não exista ou não pertença à oficina.
+ */
 router.get(
   '/agendamento/:id',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -231,7 +417,16 @@ router.get(
   })
 );
 
-// PUT /api/oficina/agendamento/:id/registro — defeito reclamado e descrição dos serviços
+/**
+ * PUT /api/oficina/agendamento/:id/registro
+ * Salva ou atualiza o diagnóstico técnico do atendimento (`defeito_reclamado` e `descricao_servicos`)
+ * enquanto o agendamento estiver no status `em_andamento`.
+ *
+ * @param req Requisição contendo o `id` do agendamento na rota e os textos técnicos no corpo JSON.
+ * @param res Resposta HTTP confirmando a gravação do registro.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o agendamento não estiver em andamento ou se o texto exceder 2000 caracteres.
+ */
 router.put(
   '/agendamento/:id/registro',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -240,7 +435,17 @@ router.put(
   })
 );
 
-// POST /api/oficina/agendamento/:id/fotos — upload (multipart, campo "foto")
+/**
+ * POST /api/oficina/agendamento/:id/fotos
+ * Anexa uma nova foto de vistoria ou comprovação técnica ao atendimento em andamento (limite de até 6 fotos
+ * de 8 MB cada), validando previamente a permissão e o limite antes de gravar o arquivo em disco.
+ *
+ * @param req Requisição multipart contendo o arquivo no campo `foto` e o `id` do agendamento na rota.
+ * @param res Resposta HTTP 201 com `{ foto, message }`.
+ * @param next Callback para encaminhar falhas de upload ao middleware `tratarErros`.
+ * @returns Metadados da foto registrada no atendimento.
+ * @throws {AppError} 400 se o limite de 6 fotos/8 MB for atingido, se o agendamento não estiver em andamento ou se o arquivo for inválido.
+ */
 router.post(
   '/agendamento/:id/fotos',
   capturarErros((req: AuthRequest, res: Response, next: NextFunction) => {
@@ -267,7 +472,15 @@ router.post(
   })
 );
 
-// DELETE /api/oficina/agendamento/:id/fotos/:fotoId
+/**
+ * DELETE /api/oficina/agendamento/:id/fotos/:fotoId
+ * Remove uma foto anexada ao atendimento em andamento, excluindo o registro no banco e o arquivo físico em disco.
+ *
+ * @param req Requisição contendo o `id` do agendamento e o `fotoId` nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a remoção da foto.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o atendimento não estiver em andamento ou 404 se a foto não for encontrada.
+ */
 router.delete(
   '/agendamento/:id/fotos/:fotoId',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -276,7 +489,16 @@ router.delete(
   })
 );
 
-// POST /api/oficina/agendamento/:id/itens — peça instalada/retirada, produto ou mão de obra
+/**
+ * POST /api/oficina/agendamento/:id/itens
+ * Adiciona um item à Ordem de Serviço do atendimento em andamento (peça instalada, peça retirada,
+ * produto ou mão de obra).
+ *
+ * @param req Requisição contendo o `id` do agendamento na rota e os dados do item no corpo JSON.
+ * @param res Resposta HTTP 201 confirmando a inclusão do item.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o atendimento não estiver em andamento ou se os dados do item forem inválidos.
+ */
 router.post(
   '/agendamento/:id/itens',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -285,7 +507,16 @@ router.post(
   })
 );
 
-// PUT /api/oficina/agendamento/:id/itens/:itemId
+/**
+ * PUT /api/oficina/agendamento/:id/itens/:itemId
+ * Atualiza a descrição, código, quantidade, unidade ou valor unitário de um item da Ordem de Serviço
+ * durante o atendimento em andamento.
+ *
+ * @param req Requisição contendo `id` e `itemId` na rota e os dados atualizados do item no corpo JSON.
+ * @param res Resposta HTTP confirmando a alteração do item.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o atendimento não estiver em andamento ou 404 se o item não existir.
+ */
 router.put(
   '/agendamento/:id/itens/:itemId',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -294,7 +525,15 @@ router.put(
   })
 );
 
-// DELETE /api/oficina/agendamento/:id/itens/:itemId
+/**
+ * DELETE /api/oficina/agendamento/:id/itens/:itemId
+ * Remove um item lançado na Ordem de Serviço de um atendimento em andamento.
+ *
+ * @param req Requisição contendo `id` (agendamento) e `itemId` nos parâmetros de rota.
+ * @param res Resposta HTTP confirmando a exclusão do item.
+ * @returns Mensagem de confirmação.
+ * @throws {AppError} 400 se o atendimento não estiver em andamento ou 404 se o item não existir.
+ */
 router.delete(
   '/agendamento/:id/itens/:itemId',
   capturarErros((req: AuthRequest, res: Response) => {
@@ -303,7 +542,16 @@ router.delete(
   })
 );
 
-// GET /api/oficina/agendamento/:id/os — dados da ordem de serviço (liberada após a conclusão)
+/**
+ * GET /api/oficina/agendamento/:id/os
+ * Emite os dados consolidados da Ordem de Serviço (OS) para impressão em duas vias com campos de assinatura,
+ * liberada exclusivamente após a conclusão do atendimento (`status === 'concluido'`).
+ *
+ * @param req Requisição contendo o `id` do agendamento nos parâmetros de rota.
+ * @param res Resposta HTTP com os dados completos da OS, itens, fotos e totais financeiros.
+ * @returns Estrutura completa da Ordem de Serviço para impressão.
+ * @throws {AppError} 400 se o atendimento ainda não estiver concluído ou 404 se não pertencer à oficina.
+ */
 router.get(
   '/agendamento/:id/os',
   capturarErros((req: AuthRequest, res: Response) => {

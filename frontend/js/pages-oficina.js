@@ -1,5 +1,13 @@
 // Oficina Pages
 
+/**
+ * Renderiza a tela de bloqueio para oficinas recém-cadastradas ou rejeitadas,
+ * permitindo verificar o status de aprovação junto ao administrador e redirecionando automaticamente para a agenda quando aprovada.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta ao endpoint `/oficina/status` falhe.
+ */
 async function renderOficinaAguardando(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/status');
@@ -34,6 +42,15 @@ async function renderOficinaAguardando(el) {
   });
 }
 
+/**
+ * Renderiza a grade de agenda semanal da oficina (08h às 18h, domingo a sábado),
+ * com navegação entre semanas, alerta de solicitações pendentes e abertura do modal de atendimento ao clicar em um slot ocupado.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {URLSearchParams} [params] - Parâmetros de rota contendo `inicio` (data base `YYYY-MM-DD` da semana).
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta à API `/oficina/agenda` falhe.
+ */
 async function renderOficinaAgenda(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const inicio = params ? params.get('inicio') : null;
@@ -48,6 +65,7 @@ async function renderOficinaAgenda(el, params) {
     dias.push(d.toISOString().split('T')[0]);
   }
 
+  // Indexa agendamentos por data (YYYY-MM-DD) e hora cheia (HH) para montagem O(1) da matriz semanal
   // Build grid
   const grid = {};
   data.agendamentos.forEach(a => {
@@ -158,19 +176,46 @@ let atendimentoAberto = null;      // resposta de /oficina/agendamento/:id exibi
 let atendimentoAlterado = false;   // fotos/itens mudaram: recarrega a tela ao fechar o modal
 let registroTextoAlterado = false; // relato digitado e ainda não salvo
 
+/**
+ * Formata o número sequencial da Ordem de Serviço com 5 dígitos preenchidos com zeros à esquerda.
+ *
+ * @param {number|string} numero - Número sequencial da OS.
+ * @returns {string} Código da OS formatado (ex.: `"00042"`).
+ */
 function fmtNumeroOS(numero) {
   return String(numero).padStart(5, '0');
 }
 
+/**
+ * Formata valores monetários da Ordem de Serviço em Real Brasileiro (`R$`) ou traço caso ausente.
+ *
+ * @param {number|string|null|undefined} valor - Valor monetário a ser formatado.
+ * @returns {string} Valor formatado em BRL ou `"—"`.
+ */
 function fmtValorOS(valor) {
   if (valor === null || valor === undefined) return '—';
   return Number(valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+/**
+ * Formata a quantidade de um item lançado na Ordem de Serviço com até 2 casas decimais no padrão brasileiro.
+ *
+ * @param {number|string} qtd - Quantidade numérica do item.
+ * @returns {string} Quantidade formatada.
+ */
 function fmtQuantidade(qtd) {
   return Number(qtd).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 }
 
+/**
+ * Renderiza o quadro Kanban operacional da oficina (`Demanda`, `Confirmados`, `Em andamento`, `Concluídos`),
+ * além da gaveta opcional de solicitações arquivadas (`recusado` e `cancelado`).
+ *
+ * @param {HTMLElement} el - Elemento container principal onde o quadro será renderizado.
+ * @param {URLSearchParams} [params] - Parâmetros da URL (ex.: `status=recusado` ou `status=cancelado` para exibir arquivo).
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta a `/oficina/quadro` ou `/oficina/solicitacoes` falhe.
+ */
 async function renderOficinaSolicitacoes(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const arquivo = ['recusado', 'cancelado'].includes(params && params.get('status')) ? params.get('status') : null;
@@ -233,10 +278,18 @@ async function renderOficinaSolicitacoes(el, params) {
   });
 }
 
+/**
+ * Constrói o card HTML de um agendamento para exibição nas colunas do quadro Kanban,
+ * incluindo contadores de registro (OS, fotos e itens) e botões de transição de status conforme a etapa atual.
+ *
+ * @param {Object} a - Objeto do agendamento retornado pelo endpoint `/oficina/quadro`.
+ * @returns {string} Marcação HTML do card Kanban.
+ */
 function cardQuadroAtendimento(a) {
   const botao = (acao, classe, icone, rotulo) =>
     `<button type="button" class="btn btn-sm ${classe}" data-acao-atendimento="${acao}" data-id="${a.id}"><i class="bi ${icone}"></i> ${rotulo}</button>`;
   const botaoRegistro = `<button type="button" class="btn btn-sm btn-outline-primary" data-abrir-atendimento="${a.id}"><i class="bi bi-clipboard2-check"></i> Registro</button>`;
+  // Mapeia as transições permitidas no Kanban para cada status do agendamento
   const acoes = {
     solicitado: botao('confirmar', 'btn-success', 'bi-check-lg', 'Aceitar') + botao('recusar', 'btn-outline-danger', 'bi-x-lg', 'Recusar'),
     confirmado: botao('iniciar', 'btn-tm-primary', 'bi-play-fill', 'Iniciar atendimento') + botao('cancelar', 'btn-outline-danger', 'bi-x-circle', 'Cancelar'),
@@ -264,6 +317,15 @@ function cardQuadroAtendimento(a) {
     </article>`;
 }
 
+/**
+ * Executa uma transição de estado no ciclo de vida do atendimento (`confirmar`, `recusar`, `iniciar`, `concluir`, `cancelar`),
+ * salvando automaticamente alterações pendentes no relato técnico antes de concluir a OS e sincronizando o modal/quadro.
+ *
+ * @param {number} id - Identificador do agendamento.
+ * @param {'confirmar'|'recusar'|'iniciar'|'concluir'|'cancelar'} acao - Ação de transição de status a ser executada.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente com toast caso `POST /oficina/solicitacoes/:id/acao` falhe.
+ */
 async function executarAcaoAtendimento(id, acao) {
   let motivo = '';
   if (acao === 'recusar' || acao === 'cancelar') {
@@ -276,6 +338,7 @@ async function executarAcaoAtendimento(id, acao) {
   const modalEl = document.getElementById('modal-atendimento');
   const noModal = !!(modalEl && modalEl.classList.contains('show') && atendimentoAberto && atendimentoAberto.agendamento.id === id);
   try {
+    // Se o mecânico editou o relato técnico no modal e clicou direto em Concluir, persiste o texto antes de fechar a OS
     if (acao === 'concluir' && noModal && registroTextoAlterado && !(await salvarRegistroAtendimento())) return;
     await api(`/oficina/solicitacoes/${id}/acao`, { method: 'POST', body: { acao, motivo } });
     showToast(ACOES_ATENDIMENTO[acao].sucesso, 'success');
@@ -295,6 +358,12 @@ async function executarAcaoAtendimento(id, acao) {
 }
 
 // Recarrega a página atual (quadro ou agenda) mantendo a posição de rolagem.
+/**
+ * Recarrega a visão ativa da oficina (quadro Kanban ou agenda semanal) preservando as posições de rolagem vertical e horizontal.
+ *
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente caso a atualização da página falhe.
+ */
 async function recarregarTelaOficina() {
   const { page, params } = getHashParams();
   const el = document.getElementById('app-content');
@@ -312,6 +381,12 @@ async function recarregarTelaOficina() {
   if (quadro) quadro.scrollLeft = rolagemQuadro;
 }
 
+/**
+ * Garante que a estrutura DOM do modal de registro de atendimento exista no `<body>` e registra todos os delegadores de eventos
+ * para fotos, relato técnico, itens da OS e proteção contra perda de alterações não salvas.
+ *
+ * @returns {HTMLElement} Elemento DOM do modal `#modal-atendimento`.
+ */
 function garantirModalAtendimento() {
   let modalEl = document.getElementById('modal-atendimento');
   if (modalEl) return modalEl;
@@ -378,6 +453,14 @@ function garantirModalAtendimento() {
   return modalEl;
 }
 
+/**
+ * Abre o modal de atendimento e carrega da API todos os dados do agendamento, fotos de vistoria,
+ * relato técnico e itens lançados na Ordem de Serviço.
+ *
+ * @param {number} id - Identificador do agendamento a ser inspecionado ou editado.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente exibindo mensagem de erro no corpo do modal caso `/oficina/agendamento/:id` falhe.
+ */
 async function abrirAtendimento(id) {
   const modalEl = garantirModalAtendimento();
   const body = document.getElementById('modal-atendimento-body');
@@ -396,6 +479,12 @@ async function abrirAtendimento(id) {
   }
 }
 
+/**
+ * Renderiza o conteúdo completo do modal de atendimento com base no estado `atendimentoAberto`,
+ * habilitando edição de fotos, relato e itens apenas quando o status é `em_andamento`.
+ *
+ * @returns {void}
+ */
 function renderModalAtendimento() {
   const { agendamento: a, fotos, itens, totais } = atendimentoAberto;
   const editavel = a.status === 'em_andamento';
@@ -425,6 +514,12 @@ function renderModalAtendimento() {
   if (editavel) atualizarCampoValorItem();
 }
 
+/**
+ * Gera o bloco HTML de resumo cadastral do atendimento (cliente, veículo, serviço agendado e carimbos de data/hora).
+ *
+ * @param {Object} a - Dados do agendamento.
+ * @returns {string} Marcação HTML do cabeçalho de resumo do modal.
+ */
 function htmlResumoAtendimento(a) {
   return `
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
@@ -458,6 +553,13 @@ function htmlResumoAtendimento(a) {
     ${a.motivo_cancelamento && ['cancelado', 'recusado'].includes(a.status) ? `<div class="alert alert-light border small mt-3 mb-0"><strong>Motivo:</strong> ${escapeHtml(a.motivo_cancelamento)}</div>` : ''}`;
 }
 
+/**
+ * Gera o bloco HTML da galeria de fotos do veículo no modal de atendimento, incluindo botões de captura via câmera ou galeria.
+ *
+ * @param {Array<Object>} fotos - Lista de fotos associadas ao agendamento.
+ * @param {boolean} editavel - Indica se o atendimento está em andamento e permite enviar/excluir fotos.
+ * @returns {string} Marcação HTML da seção de fotos.
+ */
 function htmlFotosAtendimento(fotos, editavel) {
   const botoes = editavel ? `
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
@@ -479,6 +581,14 @@ function htmlFotosAtendimento(fotos, editavel) {
     ${botoes}${grade}`;
 }
 
+/**
+ * Gera a seção HTML de relato técnico do atendimento (defeito reclamado pelo cliente e defeito constatado/serviços executados),
+ * alternando entre modo somente leitura e formulário editável.
+ *
+ * @param {Object} a - Dados do agendamento contendo `defeito_reclamado` e `descricao_servicos`.
+ * @param {boolean} editavel - Indica se os campos de texto devem ser renderizados como formulário editável.
+ * @returns {string} Marcação HTML da seção de relato.
+ */
 function htmlTextosAtendimento(a, editavel) {
   const titulo = '<h6 class="atd-secao-titulo"><i class="bi bi-card-text"></i> Relato e serviços</h6>';
   if (!editavel) {
@@ -506,6 +616,11 @@ function htmlTextosAtendimento(a, editavel) {
     </form>`;
 }
 
+/**
+ * Gera o formulário HTML para lançamento ou edição de peças instaladas, produtos utilizados, mão de obra e peças retiradas na OS.
+ *
+ * @returns {string} Marcação HTML do formulário de itens do atendimento.
+ */
 function htmlFormItemAtendimento() {
   const tipos = Object.entries(TIPOS_ITEM_ATENDIMENTO).map(([valor, t]) => `<option value="${valor}">${t.nome}</option>`).join('');
   const unidades = UNIDADES_ITEM_ATENDIMENTO.map(u => `<option value="${u}">${u}</option>`).join('');
@@ -547,6 +662,14 @@ function htmlFormItemAtendimento() {
     </form>`;
 }
 
+/**
+ * Gera a listagem agrupada de itens lançados no atendimento e o quadro totalizador financeiro da Ordem de Serviço.
+ *
+ * @param {Array<Object>} itens - Lista de itens registrados no atendimento.
+ * @param {{pecas_produtos: number, mao_de_obra: number, geral: number}} totais - Subtotais e total geral calculados para a OS.
+ * @param {boolean} editavel - Indica se os botões de editar e remover item devem ser exibidos.
+ * @returns {string} Marcação HTML da lista agrupada de itens e totais da OS.
+ */
 function htmlListaItensAtendimento(itens, totais, editavel) {
   if (!itens.length) return '<p class="small text-muted mb-0">Nenhuma peça, produto ou mão de obra lançada.</p>';
   const grupos = Object.entries(TIPOS_ITEM_ATENDIMENTO).map(([tipo, info]) => {
@@ -576,6 +699,12 @@ function htmlListaItensAtendimento(itens, totais, editavel) {
     </dl>`;
 }
 
+/**
+ * Gera os botões de ação do rodapé do modal de atendimento de acordo com o status atual do agendamento.
+ *
+ * @param {Object} a - Objeto do agendamento exibido no modal.
+ * @returns {string} Marcação HTML dos botões do rodapé do modal.
+ */
 function htmlAcoesModalAtendimento(a) {
   const botao = (acao, classe, icone, rotulo) =>
     `<button type="button" class="btn ${classe}" data-acao-atendimento="${acao}"><i class="bi ${icone}"></i> ${rotulo}</button>`;
@@ -596,6 +725,14 @@ function htmlAcoesModalAtendimento(a) {
 }
 
 // Recarrega só uma seção do modal, para não perder o relato que está sendo digitado.
+/**
+ * Atualiza parcialmente apenas a seção de fotos ou de itens do modal aberto via API,
+ * preservando eventual texto que esteja sendo digitado simultaneamente nos campos de relato técnico.
+ *
+ * @param {'fotos'|'itens'} secao - Seção do modal a ser re-renderizada.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta a `/oficina/agendamento/:id` falhe.
+ */
 async function atualizarAtendimentoAberto(secao) {
   if (!atendimentoAberto) return;
   const id = atendimentoAberto.agendamento.id;
@@ -607,6 +744,12 @@ async function atualizarAtendimentoAberto(secao) {
   else document.getElementById('atd-itens').innerHTML = htmlListaItensAtendimento(data.itens, data.totais, editavel);
 }
 
+/**
+ * Salva no backend o defeito reclamado pelo cliente e o laudo/descrição dos serviços executados na Ordem de Serviço.
+ *
+ * @returns {Promise<boolean>} `true` se o relato foi salvo com sucesso, ou `false` em caso de erro.
+ * @throws {Error} Tratado internamente com toast caso `PUT /oficina/agendamento/:id/registro` falhe.
+ */
 async function salvarRegistroAtendimento() {
   try {
     await api(`/oficina/agendamento/${atendimentoAberto.agendamento.id}/registro`, {
@@ -625,6 +768,12 @@ async function salvarRegistroAtendimento() {
   }
 }
 
+/**
+ * Habilita ou desabilita o campo de valor unitário no formulário de itens da OS
+ * (peças retiradas do veículo são apenas descritivas e não possuem valor cobrado).
+ *
+ * @returns {void}
+ */
 function atualizarCampoValorItem() {
   const retirada = document.getElementById('item-tipo').value === 'peca_retirada';
   const valor = document.getElementById('item-valor');
@@ -632,6 +781,12 @@ function atualizarCampoValorItem() {
   if (retirada) valor.value = '';
 }
 
+/**
+ * Restaura o formulário de lançamento de item do atendimento para o modo de adição,
+ * mantendo o último tipo de item selecionado para agilizar lançamentos consecutivos.
+ *
+ * @returns {void}
+ */
 function limparFormItemAtendimento() {
   const tipo = document.getElementById('item-tipo').value;
   document.getElementById('form-item-atendimento').reset();
@@ -643,6 +798,12 @@ function limparFormItemAtendimento() {
   atualizarCampoValorItem();
 }
 
+/**
+ * Carrega os dados de um item já lançado na OS para dentro do formulário do modal em modo de edição.
+ *
+ * @param {number} itemId - Identificador do item do atendimento a ser editado.
+ * @returns {void}
+ */
 function editarItemAtendimento(itemId) {
   const item = atendimentoAberto.itens.find(i => i.id === itemId);
   if (!item) return;
@@ -660,6 +821,12 @@ function editarItemAtendimento(itemId) {
   document.getElementById('item-descricao').focus();
 }
 
+/**
+ * Cria ou atualiza um item (peça instalada, produto, mão de obra ou peça retirada) na Ordem de Serviço em andamento.
+ *
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente com toast caso a requisição `POST` ou `PUT` em `/oficina/agendamento/:id/itens` falhe.
+ */
 async function salvarItemAtendimento() {
   const id = atendimentoAberto.agendamento.id;
   const itemId = document.getElementById('item-id').value;
@@ -689,6 +856,13 @@ async function salvarItemAtendimento() {
   }
 }
 
+/**
+ * Exclui um item lançado na Ordem de Serviço após confirmação e atualiza os totalizadores do modal.
+ *
+ * @param {number} itemId - Identificador do item a ser removido.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente com toast caso `DELETE /oficina/agendamento/:id/itens/:itemId` falhe.
+ */
 async function excluirItemAtendimento(itemId) {
   if (!confirm('Remover este item do registro?')) return;
   try {
@@ -704,6 +878,13 @@ async function excluirItemAtendimento(itemId) {
 
 // Fotos de celular costumam passar de 5 MB: reduz para no máximo 1600 px em JPEG
 // antes do envio. Se o navegador não conseguir processar, envia o arquivo original.
+/**
+ * Redimensiona e comprime imagens capturadas pela câmera ou galeria para no máximo 1600px em JPEG (qualidade 0.85) via Canvas,
+ * reduzindo o consumo de banda e evitando rejeição por limite de tamanho no upload.
+ *
+ * @param {File} arquivo - Arquivo de imagem original selecionado pelo usuário.
+ * @returns {Promise<File>} Arquivo JPEG comprimido ou o arquivo original como fallback.
+ */
 async function prepararFotoParaEnvio(arquivo) {
   try {
     const imagem = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
@@ -725,6 +906,13 @@ async function prepararFotoParaEnvio(arquivo) {
   return arquivo;
 }
 
+/**
+ * Processa e envia sequencialmente uma lista de fotos de vistoria do veículo para o registro do atendimento.
+ *
+ * @param {Array<File>} arquivos - Lista de arquivos de imagem selecionados pela câmera ou galeria.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente com toast caso o upload via `apiUpload` falhe.
+ */
 async function enviarFotosAtendimento(arquivos) {
   const id = atendimentoAberto.agendamento.id;
   const status = document.getElementById('atd-fotos-status');
@@ -747,6 +935,13 @@ async function enviarFotosAtendimento(arquivos) {
   if (atendimentoAberto && atendimentoAberto.agendamento.id === id) await atualizarAtendimentoAberto('fotos');
 }
 
+/**
+ * Remove uma foto do registro de atendimento após confirmação do usuário.
+ *
+ * @param {number} fotoId - Identificador da foto a ser excluída.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente com toast caso `DELETE /oficina/agendamento/:id/fotos/:fotoId` falhe.
+ */
 async function excluirFotoAtendimento(fotoId) {
   if (!confirm('Excluir esta foto?')) return;
   try {
@@ -761,6 +956,14 @@ async function excluirFotoAtendimento(fotoId) {
 
 // ─── ORDEM DE SERVIÇO ───────────────────────────────
 // Documento descritivo (sem valor fiscal), impresso em duas vias para assinatura.
+/**
+ * Renderiza a tela de visualização e impressão da Ordem de Serviço (OS) em duas vias ("Via do cliente" e "Via da oficina").
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a OS será injetada.
+ * @param {URLSearchParams} params - Parâmetros de rota contendo `id` do agendamento concluído.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta aos dados da OS (`/oficina/agendamento/:id/os`) falhe.
+ */
 async function renderOficinaOS(el, params) {
   const id = params.get('id');
   if (!id) {
@@ -782,6 +985,15 @@ async function renderOficinaOS(el, params) {
   document.getElementById('btn-imprimir-os').addEventListener('click', () => window.print());
 }
 
+/**
+ * Monta o HTML completo de uma via da Ordem de Serviço (OS) para impressão (`Via do cliente` ou `Via da oficina`),
+ * incluindo cabeçalho comercial, metadados do agendamento, dados do cliente e veículo, relato técnico,
+ * tabela discriminada de peças/produtos e mão de obra, peças retiradas e blocos de assinatura.
+ *
+ * @param {{ os: Object, oficina: Object, itens: Array<Object>, totais: Object }} dados - Dados consolidados da Ordem de Serviço retornados pela API.
+ * @param {string} via - Identificação da via impressa (ex.: `'Via do cliente'` ou `'Via da oficina'`).
+ * @returns {string} HTML formatado da via da Ordem de Serviço.
+ */
 function htmlViaOrdemServico({ os, oficina, itens, totais }, via) {
   const endereco = [
     [oficina.logradouro, oficina.numero].filter(Boolean).join(', '),
@@ -907,6 +1119,14 @@ function htmlViaOrdemServico({ os, oficina, itens, totais }, via) {
     </article>`;
 }
 
+/**
+ * Renderiza a tela de configuração da grade de disponibilidade semanal da oficina (de domingo a sábado),
+ * permitindo ativar/desativar dias de expediente e definir os horários de abertura e fechamento.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal onde a grade será renderizada.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta a `/oficina/disponibilidade` falhe.
+ */
 async function renderOficinaDisponibilidade(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/disponibilidade');
@@ -948,6 +1168,14 @@ async function renderOficinaDisponibilidade(el) {
   });
 }
 
+/**
+ * Renderiza a tela de gerenciamento de bloqueios de agenda da oficina (feriados, recessos ou manutenção),
+ * exibindo o formulário de criação de novo intervalo bloqueado e a lista de bloqueios ativos.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta a `/oficina/bloqueios` falhe.
+ */
 async function renderOficinaBloqueios(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/bloqueios');
@@ -990,6 +1218,12 @@ async function renderOficinaBloqueios(el) {
   });
 }
 
+/**
+ * Solicita confirmação ao usuário e remove um período de bloqueio de datas da agenda da oficina.
+ *
+ * @param {number} id - Identificador do bloqueio a ser excluído.
+ * @returns {Promise<void>}
+ */
 async function excluirBloqueio(id) {
   if (!confirm('Remover bloqueio?')) return;
   try {
@@ -999,6 +1233,15 @@ async function excluirBloqueio(id) {
   } catch (err) { showToast(err.error || 'Erro', 'error'); }
 }
 
+/**
+ * Renderiza a tela de gestão do catálogo próprio de serviços automotivos da oficina,
+ * permitindo cadastrar, editar e remover serviços com categoria (padrão ou personalizada),
+ * modalidade de preço (`fixo`, `a_partir_de` ou `orcamento`), valor e duração estimada em minutos.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta a `/oficina/servicos` falhe.
+ */
 async function renderOficinaServicos(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/servicos');
@@ -1138,6 +1381,12 @@ async function renderOficinaServicos(el) {
   });
 }
 
+/**
+ * Solicita confirmação e exclui um serviço do catálogo próprio da oficina, recarregando a tabela em seguida.
+ *
+ * @param {number} id - Identificador do serviço da oficina (`oficina_servicos.id`).
+ * @returns {Promise<void>}
+ */
 async function excluirServico(id) {
   if (!confirm('Remover este serviço da lista oferecida pela sua oficina?')) return;
   try {
@@ -1147,6 +1396,13 @@ async function excluirServico(id) {
   } catch (err) { showToast(err.error || 'Erro', 'error'); }
 }
 
+/**
+ * Renderiza o formulário de edição dos dados cadastrais e endereço comercial da oficina mecânica.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta a `/oficina/perfil` falhe.
+ */
 async function renderOficinaPerfil(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/perfil');
@@ -1192,6 +1448,15 @@ async function renderOficinaPerfil(el) {
   });
 }
 
+/**
+ * Renderiza o painel gerencial de métricas da oficina com indicadores de agendamentos do dia,
+ * solicitações pendentes, receita mensal e acumulada, nota média de avaliações, resumo por status,
+ * histórico recente de atendimentos concluídos e botão de exportação em CSV.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso as consultas a `/oficina/metricas` ou `/oficina/historico` falhem.
+ */
 async function renderOficinaMetricas(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/oficina/metricas');
@@ -1344,6 +1609,13 @@ async function renderOficinaMetricas(el) {
 }
 
 // ─── NOTIFICAÇÕES DA OFICINA ────────────────────────
+/**
+ * Renderiza a central de notificações da oficina (novos agendamentos, cancelamentos e avaliações recebidas)
+ * e marca automaticamente todas as notificações pendentes como lidas ao carregar a tela.
+ *
+ * @param {HTMLElement} el - Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ */
 async function renderOficinaNotificacoes(el) {
   el.innerHTML = '<div class="loading">Carregando notificações...</div>';
 
@@ -1402,6 +1674,13 @@ async function renderOficinaNotificacoes(el) {
   }
 }
 
+/**
+ * Calcula e formata o tempo decorrido desde uma data/hora ISO em formato relativo curto
+ * (`'Agora'`, `'X min'`, `'Xh'`, `'Xd'` ou data completa após 7 dias) para exibição nas notificações da oficina.
+ *
+ * @param {string} dateStr - Data/hora de criação da notificação em formato ISO.
+ * @returns {string} Representação textual do tempo decorrido.
+ */
 function timeAgoOficina(dateStr) {
   const now = new Date();
   const date = new Date(dateStr);

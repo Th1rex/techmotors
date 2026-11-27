@@ -6,8 +6,13 @@ import type { AuthRequest } from './auth';
 
 type Manipulador = (req: AuthRequest, res: Response, next: NextFunction) => unknown;
 
-// Envolve um manipulador de rota para que qualquer erro (síncrono ou assíncrono)
-// seja repassado ao tratarErros, sem precisar de try/catch em cada rota.
+/**
+ * Envolve um controlador de rota do Express para capturar exceções síncronas ou assíncronas
+ * e encaminhá-las automaticamente ao middleware global `tratarErros` via `next(err)`.
+ *
+ * @param manipulador Função controladora da rota que processa a requisição autenticada ou pública.
+ * @returns Middleware assíncrono compatível com o Express que intercepta rejeições e erros lançados.
+ */
 export function capturarErros(manipulador: Manipulador) {
   return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -29,19 +34,41 @@ const MENSAGENS_DE_DUPLICIDADE: Array<{ coluna: string; mensagem: string }> = [
   { coluna: 'veiculos.placa', mensagem: 'Placa já cadastrada no sistema.' },
 ];
 
+/**
+ * Traduz a mensagem técnica de violação de índice único (`UNIQUE constraint failed`) do SQLite
+ * em uma mensagem de negócio clara para o usuário final no TechMotors.
+ *
+ * @param err Instância de erro lançada pelo driver `node:sqlite`.
+ * @returns Mensagem amigável correspondente à coluna duplicada ou mensagem padrão de duplicidade.
+ */
 function mensagemDeDuplicidade(err: Error): string {
   const conhecida = MENSAGENS_DE_DUPLICIDADE.find(({ coluna }) => err.message.includes(coluna));
   return conhecida ? conhecida.mensagem : 'Este registro já existe.';
 }
 
-// Erros que o próprio Express gera antes de chegar nas rotas (JSON malformado,
-// corpo acima do limite) já trazem um status 4xx.
+/**
+ * Extrai o código de status HTTP 4xx de erros gerados internamente pelos middlewares nativos do Express
+ * (como `body-parser` em caso de JSON malformado ou payload acima do limite de 2 MB).
+ *
+ * @param err Objeto de erro capturado no pipeline do Express.
+ * @returns Código HTTP entre 400 e 499 se presente no erro, ou `null` caso contrário.
+ */
 function statusDeErroDoExpress(err: unknown): number | null {
   const status = (err as { status?: unknown } | null)?.status;
   return typeof status === 'number' && status >= 400 && status < 500 ? status : null;
 }
 
-// Middleware de erro do Express (precisa dos 4 parâmetros). Registrado depois das rotas.
+/**
+ * Middleware centralizado de tratamento de erros do Express para toda a API do TechMotors.
+ * Converte instâncias de `AppError`, violações de unicidade do SQLite (HTTP 409) e erros de parsing
+ * do Express em respostas JSON padronizadas, ocultando detalhes internos em falhas HTTP 500.
+ *
+ * @param err Exceção capturada durante o processamento da rota ou middleware anterior.
+ * @param _req Objeto da requisição Express (não utilizado diretamente).
+ * @param res Objeto da resposta Express usado para enviar o status HTTP e o payload `{ error }`.
+ * @param next Callback de erro padrão do Express, acionado caso os cabeçalhos já tenham sido enviados.
+ * @returns Sem retorno direto; finaliza a resposta HTTP com o código e mensagem adequados.
+ */
 export function tratarErros(err: unknown, _req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);

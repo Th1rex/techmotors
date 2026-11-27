@@ -18,6 +18,10 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // ─── SECURITY HEADERS ───────────────────────────────
+/**
+ * Middleware global que aplica cabeçalhos HTTP de segurança (defesa contra clickjacking,
+ * MIME sniffing, XSS e política restritiva de Content-Security-Policy para a SPA e mapas OpenStreetMap).
+ */
 app.use((_req: Request, res: Response, next: NextFunction) => {
   // Previne clickjacking
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -46,6 +50,15 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 // ─── RATE LIMITING ──────────────────────────────────
 const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
 
+/**
+ * Compõe a chave identificadora do cliente para controle de limite de requisições (Rate Limiting),
+ * combinando o endereço IP de origem (incluindo suporte a proxy reverso via `X-Forwarded-For`)
+ * e o e-mail informado no corpo da requisição, evitando que uma tentativa de força bruta em uma conta
+ * bloqueie outros usuários na mesma rede (NAT).
+ *
+ * @param req Objeto da requisição Express.
+ * @returns Chave única no formato `ip:email` ou apenas `ip` quando o e-mail não estiver presente.
+ */
 function getRateLimitKey(req: Request) {
   const forwarded = req.headers['x-forwarded-for'];
   const ip = Array.isArray(forwarded)
@@ -59,6 +72,14 @@ function getRateLimitKey(req: Request) {
   return email ? `${ip}:${email}` : ip;
 }
 
+/**
+ * Cria um middleware de Rate Limiting em memória com janela de tempo fixa para proteger endpoints
+ * sensíveis de autenticação (login, cadastro e recuperação de senha) contra ataques de força bruta.
+ *
+ * @param maxRequests Número máximo de requisições permitidas dentro da janela de tempo.
+ * @param windowMs Duração da janela de controle em milissegundos.
+ * @returns Middleware Express que contabiliza acessos e responde HTTP 429 (`Too Many Requests`) ao exceder o limite.
+ */
 function rateLimit(maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
     const key = getRateLimitKey(req);
@@ -79,7 +100,7 @@ function rateLimit(maxRequests: number, windowMs: number) {
   };
 }
 
-// Limpa registros expirados a cada 5 minutos
+// Limpa registros expirados a cada 5 minutos para evitar crescimento indefinido de memória
 setInterval(
   () => {
     const now = Date.now();
@@ -102,7 +123,13 @@ app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // ─── INPUT SANITIZATION ─────────────────────────────
-// Remove tags HTML perigosas de inputs string
+/**
+ * Sanitiza recursivamente strings, arrays e objetos do payload de entrada removendo tags `<script>`,
+ * `<iframe>` e atributos de eventos inline (`onload`, `onerror`, `onclick`, etc.) para mitigar ataques XSS armazenados.
+ *
+ * @param val Valor de entrada (primitivo, array ou objeto aninhado) extraído de `req.body`.
+ * @returns Novo valor com todas as propriedades textuais higienizadas.
+ */
 function sanitizeValue(val: any): any {
   if (typeof val === 'string') {
     return val
@@ -120,6 +147,9 @@ function sanitizeValue(val: any): any {
   return val;
 }
 
+/**
+ * Middleware global que higieniza automaticamente o corpo (`req.body`) de todas as requisições recebidas.
+ */
 app.use((req: Request, _res: Response, next: NextFunction) => {
   if (req.body) req.body = sanitizeValue(req.body);
   next();
@@ -139,7 +169,10 @@ app.use('/api/cliente', clienteRoutes);
 app.use('/api/oficina', oficinaRoutes);
 app.use('/api/admin', adminRoutes);
 
-// Fallback: servir o frontend para qualquer rota não-API
+/**
+ * Rota curinga (fallback): entrega o `index.html` da SPA para rotas de navegação do frontend
+ * ou retorna erro JSON 404 para endpoints `/api/*` inexistentes.
+ */
 app.get('*', (req, res) => {
   if (!req.path.startsWith('/api')) {
     res.sendFile(path.join(__dirname, '../../frontend/index.html'));

@@ -2,11 +2,24 @@
 let currentPage = '';
 let oficinaStatusAprovacao = null;
 
+/**
+ * Atualiza o hash da URL para navegar entre as telas da Single Page Application (SPA),
+ * serializando parâmetros opcionais como query string após o identificador da página.
+ *
+ * @param {string} page Identificador da rota interna (ex.: `'cliente-home'`, `'oficina-agenda'`).
+ * @param {Object} [params={}] Parâmetros chave-valor anexados ao hash (ex.: `{ id: 5 }`).
+ * @returns {void}
+ */
 function navegarPara(page, params = {}) {
   const hash = page + (Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '');
   window.location.hash = hash;
 }
 
+/**
+ * Extrai o nome da página ativa e os parâmetros de consulta (`URLSearchParams`) a partir do `window.location.hash`.
+ *
+ * @returns {{ page: string, params: URLSearchParams }} Objeto contendo a rota atual e seus parâmetros.
+ */
 function getHashParams() {
   const hash = window.location.hash.slice(1);
   const [page, queryStr] = hash.split('?');
@@ -14,6 +27,13 @@ function getHashParams() {
   return { page: page || '', params };
 }
 
+/**
+ * Renderiza dinamicamente os links da barra de navegação superior (Navbar) de acordo com o perfil
+ * do usuário autenticado (`cliente`, `oficina` aprovada/pendente ou `admin`), destaca a rota ativa
+ * e dispara a verificação assíncrona do contador de notificações não lidas.
+ *
+ * @returns {void}
+ */
 function renderNavbar() {
   const user = getUser();
   const nav = document.getElementById('navbar-content');
@@ -98,17 +118,29 @@ function renderNavbar() {
   }
 }
 
+/**
+ * Encerra a sessão do usuário atual, limpa os dados do `localStorage`, atualiza a barra de navegação
+ * e redireciona para a página inicial pública (Landing Page).
+ *
+ * @returns {void}
+ */
 function logout() {
   clearAuth();
   renderNavbar();
   navegarPara('');
 }
 
-// Router
+/**
+ * Controlador principal de roteamento da SPA acionado no carregamento inicial e em mudanças de hash (`hashchange`).
+ * Verifica o status de aprovação cadastral quando o usuário logado é uma oficina, redireciona usuários
+ * autenticados que acessam a raiz para seu respectivo painel e invoca o renderizador da tela correspondente.
+ *
+ * @returns {Promise<void>}
+ */
 async function handleRoute() {
   const { page, params } = getHashParams();
   const fullHash = window.location.hash;
-  // Always re-render if hash changed (including params)
+  // Evita re-renderização duplicada quando o hash completo não sofreu alteração
   if (fullHash === handleRoute._lastHash) return;
   handleRoute._lastHash = fullHash;
   currentPage = page;
@@ -127,6 +159,7 @@ async function handleRoute() {
       renderNavbar();
       return;
     }
+    // Bloqueia acesso às telas operacionais enquanto a oficina não estiver aprovada pelo administrador
     if (oficinaStatusAprovacao !== 'aprovada' && page !== 'oficina-aguardando') {
       renderNavbar();
       navegarPara('oficina-aguardando');
@@ -191,7 +224,13 @@ async function handleRoute() {
   }
 }
 
-// Landing Page
+/**
+ * Renderiza a página inicial de apresentação pública (Landing Page) do TechMotors
+ * com chamadas de cadastro rápido para proprietários de veículos (`Sou Cliente`) e estabelecimentos (`Sou Oficina`).
+ *
+ * @param {HTMLElement} el Elemento contêiner principal (`#app-content`) onde a página será injetada.
+ * @returns {void}
+ */
 function renderLanding(el) {
   el.innerHTML = `
     <div class="hero text-center">
@@ -220,7 +259,12 @@ function renderLanding(el) {
     </div>`;
 }
 
-// Notification badge check
+/**
+ * Consulta a quantidade de notificações não lidas do cliente autenticado e atualiza o contador
+ * visual (`#notif-badge`) no ícone de sino da barra de navegação.
+ *
+ * @returns {Promise<void>}
+ */
 async function checkNotifBadge() {
   try {
     const data = await api('/cliente/notificacoes');
@@ -236,6 +280,12 @@ async function checkNotifBadge() {
   } catch(e) {}
 }
 
+/**
+ * Consulta a quantidade de notificações não lidas da oficina aprovada e atualiza o contador
+ * visual (`#notif-badge-ofi`) no ícone de sino da barra de navegação.
+ *
+ * @returns {Promise<void>}
+ */
 async function checkNotifBadgeOficina() {
   try {
     const data = await api('/oficina/notificacoes');
@@ -251,6 +301,12 @@ async function checkNotifBadgeOficina() {
   } catch(e) {}
 }
 
+/**
+ * Consulta a quantidade de notificações não lidas do administrador e atualiza o contador
+ * visual (`#notif-badge-admin`) no ícone de sino da barra de navegação.
+ *
+ * @returns {Promise<void>}
+ */
 async function checkNotifBadgeAdmin() {
   try {
     const data = await api('/admin/notificacoes');

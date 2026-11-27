@@ -7,6 +7,9 @@ import { recalcularNotaOficina } from './cliente.service';
 // Regras do administrador: painel e CSV da plataforma, aprovação de oficinas,
 // gestão de usuários, ranking, moderação de avaliações e notificações.
 
+/**
+ * Filtros opcionais para consulta e pesquisa de contas de clientes e oficinas no painel administrativo.
+ */
 export interface FiltrosUsuarios {
   tipo?: string;
   busca?: string;
@@ -15,7 +18,15 @@ export interface FiltrosUsuarios {
 
 // ─── PAINEL E MÉTRICAS ──────────────────────────────
 
-// Indicadores, resumo mensal, oficinas e agendamentos em CSV (separador ";").
+/**
+ * Consolida e exporta as métricas operacionais e financeiras da plataforma TechMotors em formato CSV (`;`).
+ * O relatório inclui indicadores globais (clientes, oficinas aprovadas/pendentes, agendamentos, taxa de conclusão,
+ * avaliações visíveis e receita bruta estimada dos serviços concluídos), série histórica mensal, desempenho
+ * por oficina e listagem detalhada de todos os agendamentos.
+ *
+ * @returns Conteúdo completo do relatório gerencial formatado em CSV pronto para download.
+ * @throws {Error} Caso ocorra falha nas consultas de agregação no SQLite.
+ */
 export function gerarCsvMetricas(): string {
   const totals = db
     .prepare(
@@ -142,7 +153,15 @@ export function gerarCsvMetricas(): string {
   );
 }
 
-// Totais da plataforma, taxa de conclusão, agendamentos por mês, melhores oficinas e últimos agendamentos.
+/**
+ * Reúne os indicadores executivos exibidos no dashboard principal do administrador da TechMotors:
+ * totais de clientes, oficinas aprovadas e aguardando aprovação, volume total e concluído de agendamentos,
+ * avaliações visíveis, receita total estimada de serviços concluídos, taxa percentual de conclusão,
+ * evolução dos últimos 6 meses, top 5 oficinas por nota média e os 10 agendamentos mais recentes.
+ *
+ * @returns Objeto consolidado com todas as métricas e listas resumidas do painel administrativo.
+ * @throws {Error} Caso ocorra falha ao executar as consultas de agregação no banco de dados.
+ */
 export function carregarDashboard() {
   const total_clientes = (db.prepare("SELECT COUNT(*) as c FROM usuarios WHERE tipo='cliente'").get() as any).c;
   const total_oficinas = (
@@ -206,6 +225,13 @@ export function carregarDashboard() {
 
 // ─── APROVAÇÃO DE OFICINAS ──────────────────────────
 
+/**
+ * Lista todas as oficinas recém-cadastradas com `status_aprovacao = 'pendente'`,
+ * ordenadas por ordem cronológica de cadastro (fila FIFO de análise de credenciamento).
+ *
+ * @returns Lista de oficinas pendentes combinadas com os dados de contato do usuário responsável.
+ * @throws {Error} Caso ocorra falha na consulta SQLite.
+ */
 export function listarOficinasPendentes() {
   return db
     .prepare(
@@ -216,6 +242,14 @@ export function listarOficinasPendentes() {
     .all();
 }
 
+/**
+ * Busca os dados cadastrais completos de uma oficina específica e o catálogo de serviços oferecidos por ela,
+ * permitindo ao administrador inspecionar o estabelecimento antes de aprovar, rejeitar ou auditar a conta.
+ *
+ * @param oficinaId - ID de usuário (`usuario_id`) da oficina consultada.
+ * @returns Objeto contendo os dados cadastrais da `oficina` e a lista de `servicos` vinculados.
+ * @throws {AppError} 404 caso nenhuma oficina seja encontrada para o ID informado.
+ */
 export function buscarOficina(oficinaId: number) {
   const oficina = db
     .prepare(
@@ -232,7 +266,15 @@ export function buscarOficina(oficinaId: number) {
   return { oficina, servicos };
 }
 
-// Aprovar registra quem aprovou e quando, e ativa a conta da oficina.
+/**
+ * Aprova o credenciamento de uma oficina na TechMotors, registrando a auditoria (`aprovado_por` e `aprovado_em`)
+ * e alterando o status da conta de usuário para `'ativo'`, tornando a oficina visível para agendamentos de clientes.
+ *
+ * @param adminId - ID do administrador que realizou a aprovação.
+ * @param oficinaId - ID de usuário (`usuario_id`) da oficina a ser aprovada.
+ * @returns Não retorna valor (`void`).
+ * @throws {AppError} 404 caso o ID informado não pertença a uma oficina cadastrada.
+ */
 export function aprovarOficina(adminId: number, oficinaId: number): void {
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
   const resultado = db
@@ -243,6 +285,15 @@ export function aprovarOficina(adminId: number, oficinaId: number): void {
   db.prepare("UPDATE usuarios SET status='ativo' WHERE id=?").run(oficinaId);
 }
 
+/**
+ * Rejeita o credenciamento de uma oficina pendente e armazena o motivo informado pelo administrador,
+ * mantendo a oficina fora da vitrine pública de agendamentos da TechMotors.
+ *
+ * @param oficinaId - ID de usuário (`usuario_id`) da oficina a ser rejeitada.
+ * @param motivo - Justificativa opcional da reprovação do cadastro.
+ * @returns Não retorna valor (`void`).
+ * @throws {AppError} 404 caso nenhuma oficina seja encontrada com o ID informado.
+ */
 export function rejeitarOficina(oficinaId: number, motivo?: string): void {
   const resultado = db
     .prepare("UPDATE oficinas SET status_aprovacao='rejeitada', motivo_rejeicao=? WHERE usuario_id=?")
@@ -252,7 +303,14 @@ export function rejeitarOficina(oficinaId: number, motivo?: string): void {
 
 // ─── USUÁRIOS ───────────────────────────────────────
 
-// Lista clientes e oficinas (nunca administradores), com filtros opcionais.
+/**
+ * Lista todos os usuários da plataforma que não são administradores (`cliente` e `oficina`),
+ * permitindo filtragem combinada por tipo de perfil, status da conta e busca textual parcial por nome ou e-mail.
+ *
+ * @param filtros - Critérios opcionais de filtragem (`tipo`, `status` e termo de `busca`).
+ * @returns Lista de registros de usuários ordenada dos mais recentes para os mais antigos.
+ * @throws {Error} Caso ocorra falha na execução da consulta SQL.
+ */
 export function listarUsuarios(filtros: FiltrosUsuarios) {
   const { tipo, busca, status } = filtros;
   let sql = "SELECT * FROM usuarios WHERE tipo<>'admin'";
@@ -273,7 +331,15 @@ export function listarUsuarios(filtros: FiltrosUsuarios) {
   return db.prepare(sql).all(...params);
 }
 
-// Detalhes completos de um usuário, com os dados específicos de cliente ou oficina.
+/**
+ * Carrega o dossiê completo de um usuário para inspeção administrativa.
+ * Para clientes, agrega CPF, veículos cadastrados, histórico dos últimos 20 agendamentos e avaliações feitas;
+ * para oficinas, agrega dados empresariais, catálogo de serviços, últimos 20 agendamentos e avaliações recebidas.
+ *
+ * @param usuarioId - ID do usuário a ser inspecionado.
+ * @returns Objeto contendo os dados base da conta (`user`) e as entidades relacionadas (`extra`).
+ * @throws {AppError} 404 caso o usuário não exista no banco de dados.
+ */
 export function buscarUsuario(usuarioId: number) {
   const user = db.prepare('SELECT * FROM usuarios WHERE id=?').get(usuarioId) as any;
   if (!user) throw new AppError(404, 'Usuário não encontrado');
@@ -318,8 +384,17 @@ export function buscarUsuario(usuarioId: number) {
   return { user, extra };
 }
 
-// Contas de administrador ficam fora desta gestão: um admin não pode bloquear a si mesmo
-// nem outro admin (a plataforma poderia ficar sem ninguém para administrá-la).
+/**
+ * Altera o status operacional da conta de um cliente ou oficina (`'ativo'`, `'inativo'` ou `'bloqueado'`).
+ * Aplica trava de segurança que impede que um administrador desative ou bloqueie a própria conta
+ * ou a conta de outro administrador, evitando que a plataforma fique sem governança.
+ *
+ * @param adminId - ID do administrador que está executando a alteração.
+ * @param usuarioId - ID do usuário-alvo cujo status será modificado.
+ * @param status - Novo status da conta (`'ativo'`, `'inativo'` ou `'bloqueado'`).
+ * @returns Não retorna valor (`void`).
+ * @throws {AppError} 400 para status inválido; 404 se usuário não existir; 403 se o alvo for um administrador.
+ */
 export function alterarStatusUsuario(adminId: number, usuarioId: number, status: string): void {
   if (!['ativo', 'inativo', 'bloqueado'].includes(status)) throw new AppError(400, 'Status inválido');
 
@@ -333,6 +408,14 @@ export function alterarStatusUsuario(adminId: number, usuarioId: number, status:
 
 // ─── RANKING ────────────────────────────────────────
 
+/**
+ * Gera os dois rankings comparativos de desempenho das oficinas aprovadas na TechMotors:
+ * classificação por reputação (`por_nota`, ordenada por nota média e volume de avaliações)
+ * e classificação operacional/financeira (`por_volume`, ordenada por agendamentos, concluídos e receita).
+ *
+ * @returns Objeto contendo as listas `por_nota` e `por_volume`.
+ * @throws {Error} Caso ocorra falha nas consultas de agregação no SQLite.
+ */
 export function carregarRanking() {
   const por_nota = db
     .prepare(
@@ -359,6 +442,13 @@ export function carregarRanking() {
 
 // ─── MODERAÇÃO DE AVALIAÇÕES ────────────────────────
 
+/**
+ * Lista todas as avaliações registradas pelos clientes sobre os atendimentos das oficinas
+ * (incluindo as visíveis e as ocultadas pela moderação), ordenadas da mais recente para a mais antiga.
+ *
+ * @returns Lista de avaliações enriquecida com o nome do cliente autor e o nome fantasia da oficina avaliada.
+ * @throws {Error} Caso ocorra falha na execução da consulta SQL.
+ */
 export function listarAvaliacoes() {
   return db
     .prepare(
@@ -371,17 +461,40 @@ export function listarAvaliacoes() {
     .all();
 }
 
-// Avaliação ocultada sai da nota média da oficina; restaurada, volta a contar.
+/**
+ * Identifica a oficina vinculada a uma avaliação moderada e recalcula imediatamente sua nota média
+ * e seu total de avaliações visíveis, garantindo que avaliações ocultadas não impactem o ranking.
+ *
+ * @param avaliacaoId - ID da avaliação que teve a visibilidade alterada.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha ao consultar a avaliação ou atualizar as métricas da oficina.
+ */
 function recalcularNotaDaAvaliacao(avaliacaoId: number): void {
   const av = db.prepare('SELECT oficina_id FROM avaliacoes WHERE id=?').get(avaliacaoId) as any;
   if (av) recalcularNotaOficina(av.oficina_id);
 }
 
+/**
+ * Oculta uma avaliação inadequada ou ofensiva (`ocultada = 1`) na vitrine pública da oficina
+ * e recalcula a nota média do estabelecimento desconsiderando essa avaliação.
+ *
+ * @param avaliacaoId - ID da avaliação a ser ocultada pelo administrador.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha na atualização do registro ou no recálculo da média da oficina.
+ */
 export function ocultarAvaliacao(avaliacaoId: number): void {
   db.prepare('UPDATE avaliacoes SET ocultada=1 WHERE id=?').run(avaliacaoId);
   recalcularNotaDaAvaliacao(avaliacaoId);
 }
 
+/**
+ * Restaura a visibilidade pública de uma avaliação previamente ocultada (`ocultada = 0`)
+ * e recalcula a nota média e o total de avaliações da oficina para voltar a contabilizá-la.
+ *
+ * @param avaliacaoId - ID da avaliação a ser restaurada pelo administrador.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha na atualização do registro ou no recálculo da média da oficina.
+ */
 export function restaurarAvaliacao(avaliacaoId: number): void {
   db.prepare('UPDATE avaliacoes SET ocultada=0 WHERE id=?').run(avaliacaoId);
   recalcularNotaDaAvaliacao(avaliacaoId);
@@ -389,6 +502,14 @@ export function restaurarAvaliacao(avaliacaoId: number): void {
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
+/**
+ * Recupera as 50 notificações mais recentes destinadas ao administrador (ex.: alertas de novas oficinas
+ * aguardando aprovação) e contabiliza o total de notificações ainda não lidas.
+ *
+ * @param adminId - ID do usuário administrador autenticado.
+ * @returns Objeto contendo a lista de `notificacoes` e o contador `nao_lidas`.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarNotificacoes(adminId: number) {
   const notificacoes = db
     .prepare('SELECT * FROM notificacoes WHERE usuario_id=? ORDER BY criado_em DESC LIMIT 50')
@@ -399,6 +520,13 @@ export function listarNotificacoes(adminId: number) {
   return { notificacoes, nao_lidas: naoLidas };
 }
 
+/**
+ * Marca todas as notificações do administrador autenticado como lidas (`lida = 1`).
+ *
+ * @param adminId - ID do usuário administrador autenticado.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha ao atualizar os registros no SQLite.
+ */
 export function marcarTodasComoLidas(adminId: number): void {
   db.prepare('UPDATE notificacoes SET lida=1 WHERE usuario_id=?').run(adminId);
 }

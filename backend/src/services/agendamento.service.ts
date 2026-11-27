@@ -17,14 +17,23 @@ import { mascararCpf } from '../utils/documentos';
 // fluxo de atendimento da oficina (confirmar, recusar, iniciar, concluir, cancelar),
 // registro do atendimento (textos, fotos e itens) e ordem de serviço.
 
-// Fotos do atendimento ficam em frontend/uploads/atendimentos (servidas como estáticos).
+/**
+ * Diretório físico onde as fotos de vistoria e execução dos atendimentos são armazenadas,
+ * servidas estaticamente pelo frontend em `/uploads/atendimentos`.
+ */
 export const PASTA_FOTOS_ATENDIMENTO = path.join(__dirname, '../../../frontend/uploads/atendimentos');
 if (!fs.existsSync(PASTA_FOTOS_ATENDIMENTO)) fs.mkdirSync(PASTA_FOTOS_ATENDIMENTO, { recursive: true });
 
+/** Limite máximo de fotos permitidas no registro fotográfico de cada atendimento. */
 const LIMITE_FOTOS_ATENDIMENTO = 20;
+/** Limite máximo de itens (peças, produtos e mão de obra) lançados em um atendimento. */
 const LIMITE_ITENS_ATENDIMENTO = 60;
+/** Quantidade máxima de atendimentos concluídos recentes exibidos na coluna final do quadro Kanban. */
 const LIMITE_CONCLUIDOS_QUADRO = 20;
 
+/**
+ * Estrutura de dados recebida na solicitação de um novo agendamento pelo cliente.
+ */
 export interface DadosAgendamento {
   oficina_id?: number;
   servico_ids?: number[];
@@ -35,7 +44,14 @@ export interface DadosAgendamento {
 
 // ─── CLIENTE ────────────────────────────────────────
 
-// Só oficinas aprovadas e com conta ativa ficam visíveis para o cliente.
+/**
+ * Valida se a oficina existe, foi aprovada pela administração e possui conta de usuário ativa,
+ * garantindo que apenas oficinas aptas fiquem visíveis para agendamentos e consultas públicas.
+ *
+ * @param oficinaId - ID do usuário correspondente à oficina.
+ * @returns Não retorna valor caso a oficina esteja visível.
+ * @throws {AppError} Lança erro 404 caso a oficina não exista, não esteja aprovada ou esteja inativa.
+ */
 export function garantirOficinaVisivel(oficinaId: number): void {
   const oficinaVisivel = db
     .prepare(
@@ -46,15 +62,25 @@ export function garantirOficinaVisivel(oficinaId: number): void {
   if (!oficinaVisivel) throw new AppError(404, 'Oficina não encontrada.');
 }
 
-// Gera os horários livres de um dia: grade da disponibilidade da oficina, de hora em hora,
-// sem horários passados, bloqueados ou que colidam com agendamentos ativos.
-// Com considerarAgendamentos=false devolve só a grade (usado para distinguir "ocupado" de "fora da agenda").
+/**
+ * Calcula os horários disponíveis de uma oficina para uma data e duração específicas,
+ * gerando slots de hora em hora dentro do expediente e descontando horários passados,
+ * bloqueios administrativos e colisões com outros agendamentos ativos.
+ *
+ * @param oficina_id - ID da oficina consultada.
+ * @param data - Data desejada no formato `AAAA-MM-DD`.
+ * @param duracao - Duração estimada total do serviço em minutos (padrão: 60).
+ * @param considerarAgendamentos - Quando `false`, ignora agendamentos já marcados para validar apenas se o horário cabe na grade e fora de bloqueios.
+ * @returns Lista de horários livres no formato `HH:MM`.
+ * @throws {Error} Caso ocorra falha nas consultas ao banco de dados SQLite.
+ */
 function gerarHorariosDisponiveis(
   oficina_id: number,
   data: string,
   duracao: number = 60,
   considerarAgendamentos: boolean = true
 ): string[] {
+  // Fixa 12:00:00 para evitar deslocamento de dia da semana causado por fuso horário local/UTC.
   const dayOfWeek = new Date(data + 'T12:00:00').getDay();
   const regra = db
     .prepare('SELECT hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND dia_semana=? AND ativo=1')
@@ -79,10 +105,12 @@ function gerarHorariosDisponiveis(
   const fim = new Date(`${data}T${regra.hora_fim}`).getTime();
   const now = Date.now();
 
+  // Percorre a grade em intervalos de 1h (3600000 ms), garantindo que o término (t + duração) não ultrapasse o fechamento.
   for (let t = inicio; t + duracao * 60000 <= fim; t += 3600000) {
     if (t <= now) continue;
     let livre = true;
 
+    // Verifica se o início do slot cai dentro de algum período de bloqueio da oficina.
     for (const b of bloqueios) {
       const bi = new Date(b.data_inicio).getTime();
       const bf = new Date(b.data_fim).getTime();
@@ -92,6 +120,7 @@ function gerarHorariosDisponiveis(
       }
     }
     if (livre) {
+      // Verifica sobreposição de intervalos entre o novo atendimento [t, t + duracao] e agendamentos ativos [oi, of2].
       for (const o of ocupados) {
         const oi = new Date(o.data_hora).getTime();
         const of2 = oi + o.duracao_minutos * 60000;
@@ -109,12 +138,29 @@ function gerarHorariosDisponiveis(
   return slots;
 }
 
+/**
+ * Lista os horários livres para agendamento em uma oficina após validar sua visibilidade pública.
+ *
+ * @param oficinaId - ID da oficina a ser consultada.
+ * @param data - Data desejada no formato `AAAA-MM-DD`.
+ * @param duracao - Duração total prevista do atendimento em minutos.
+ * @returns Array de strings com os horários disponíveis (`HH:MM`).
+ * @throws {AppError} Lança erro 404 se a oficina não estiver ativa e aprovada.
+ */
 export function listarHorariosLivres(oficinaId: number, data: string, duracao: number): string[] {
   garantirOficinaVisivel(oficinaId);
   return gerarHorariosDisponiveis(oficinaId, data, duracao);
 }
 
-// Cria a solicitação de agendamento e avisa a oficina. Retorna o id do agendamento.
+/**
+ * Registra uma nova solicitação de agendamento para o veículo do cliente, consolidando duração e valor
+ * estimado dos serviços escolhidos, validando conflitos de agenda e enviando notificação à oficina.
+ *
+ * @param clienteId - ID do cliente autenticado que solicita o serviço.
+ * @param dados - Objeto contendo oficina, serviços selecionados, veículo, data e horário.
+ * @returns ID do agendamento recém-criado no banco de dados.
+ * @throws {AppError} Lança erro 400 (dados/serviços inválidos), 404 (oficina/veículo inexistente), 409 (conflito de horário) ou 422 (fora do expediente).
+ */
 export function agendar(clienteId: number, dados: DadosAgendamento): number | bigint {
   const { oficina_id, servico_ids, data, hora, veiculo_id } = dados;
   if (!oficina_id || !Array.isArray(servico_ids) || !servico_ids.length || !data || !hora || !veiculo_id) {
@@ -123,10 +169,11 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
 
   garantirOficinaVisivel(oficina_id);
 
-  // O veículo precisa pertencer ao cliente que está agendando.
+  // Garante que o veículo informado pertence ao cliente autenticado.
   const veiculo = db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(veiculo_id, clienteId);
   if (!veiculo) throw new AppError(404, 'Veículo não encontrado.');
 
+  // Soma duração e preço apenas dos serviços ativos vinculados à oficina e ao catálogo.
   const placeholders = servico_ids.map(() => '?').join(',');
   const totals = db
     .prepare(
@@ -138,6 +185,7 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
     )
     .get(oficina_id, ...servico_ids) as any;
 
+  // Se a contagem distinta divergir dos IDs únicos enviados, algum serviço não pertence à oficina ou está inativo.
   if (totals.total_servicos !== new Set(servico_ids.map(Number)).size) {
     throw new AppError(400, 'Um ou mais serviços não estão disponíveis nesta oficina.');
   }
@@ -146,7 +194,7 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
   const preco = totals?.total_preco || null;
   const datahora = `${data} ${hora}:00`;
 
-  // O horário precisa estar entre os horários livres da oficina para a duração total dos serviços.
+  // Distingue se o horário falhou por colisão com outro agendamento (409) ou por estar fora da grade/bloqueado (422).
   if (!gerarHorariosDisponiveis(oficina_id, data, dur).includes(hora)) {
     const horarioNaGrade = gerarHorariosDisponiveis(oficina_id, data, dur, false).includes(hora);
     if (horarioNaGrade) throw new AppError(409, 'Esse horário acabou de ser ocupado. Escolha outro.');
@@ -173,6 +221,13 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
   return result.lastInsertRowid;
 }
 
+/**
+ * Lista todos os agendamentos realizados por um cliente, ordenados do mais recente para o mais antigo.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @returns Lista de agendamentos com dados resumidos da oficina, serviço principal e veículo.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarAgendamentosDoCliente(clienteId: number) {
   return db
     .prepare(
@@ -186,7 +241,16 @@ export function listarAgendamentosDoCliente(clienteId: number) {
     .all(clienteId);
 }
 
-// O cliente só cancela enquanto o atendimento não começou (solicitado ou confirmado).
+/**
+ * Cancela um agendamento a pedido do cliente, permitido somente enquanto o atendimento ainda não foi iniciado
+ * (`solicitado` ou `confirmado`), e registra uma notificação para a oficina.
+ *
+ * @param clienteId - ID do cliente proprietário do agendamento.
+ * @param agendamentoId - ID do agendamento a ser cancelado.
+ * @param motivo - Justificativa opcional informada pelo cliente.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 caso o agendamento não exista, pertença a outro cliente ou já tenha iniciado/terminado.
+ */
 export function cancelarPeloCliente(clienteId: number, agendamentoId: number, motivo?: string): void {
   const result = db
     .prepare(
@@ -210,6 +274,15 @@ export function cancelarPeloCliente(clienteId: number, agendamentoId: number, mo
   }
 }
 
+/**
+ * Retorna o histórico de serviços concluídos de um cliente, permitindo filtrar por um veículo específico
+ * e incluindo a nota da avaliação caso o atendimento já tenha sido avaliado.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @param veiculoId - ID do veículo para filtro opcional ou `null` para todos os veículos.
+ * @returns Lista de agendamentos concluídos com dados da oficina, veículo e estrelas da avaliação.
+ * @throws {Error} Caso ocorra falha na execução da consulta SQL.
+ */
 export function listarHistoricoDoCliente(clienteId: number, veiculoId: number | null) {
   let sql = `SELECT a.*, o.nome_fantasia, cs.nome AS servico, cs.categoria, v.placa, v.marca, v.modelo, v.ano,
        av.qtd_estrelas
@@ -230,6 +303,14 @@ export function listarHistoricoDoCliente(clienteId: number, veiculoId: number | 
   return db.prepare(sql).all(...params);
 }
 
+/**
+ * Obtém os dados completos de um agendamento do cliente para emissão/visualização de comprovante.
+ *
+ * @param clienteId - ID do cliente titular do agendamento.
+ * @param agendamentoId - ID do agendamento consultado.
+ * @returns Dados detalhados do agendamento, endereço e CNPJ da oficina, serviço, veículo e contato das partes.
+ * @throws {AppError} Lança erro 404 caso o agendamento não seja encontrado para o cliente informado.
+ */
 export function buscarComprovante(clienteId: number, agendamentoId: number) {
   const ag = db
     .prepare(
@@ -251,8 +332,15 @@ export function buscarComprovante(clienteId: number, agendamentoId: number) {
 
 // ─── OFICINA: AGENDA E QUADRO ───────────────────────
 
-// Agenda semanal (segunda a domingo) sem os agendamentos cancelados ou recusados.
-// Sem início informado, usa a semana atual no fuso de Brasília.
+/**
+ * Consulta os agendamentos ativos da semana (segunda a domingo) de uma oficina, excluindo cancelados e recusados,
+ * além de contabilizar o total global de solicitações pendentes de aprovação.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param inicioInformado - Data de início da semana (`AAAA-MM-DD`); se omitida, utiliza a segunda-feira da semana atual (horário de Brasília).
+ * @returns Objeto contendo a lista de agendamentos da semana, contagem de pendentes e datas de início e fim do período.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarAgendaDaSemana(oficinaId: number, inicioInformado?: string) {
   const inicio = inicioInformado || segundaFeiraDaSemana();
   const fim = somarDias(inicio, 6);
@@ -273,6 +361,14 @@ export function listarAgendaDaSemana(oficinaId: number, inicioInformado?: string
   return { agendamentos, pendentes, inicio, fim };
 }
 
+/**
+ * Lista os agendamentos de uma oficina filtrados por status (por padrão, novas solicitações pendentes).
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param status - Status desejado para filtro (padrão: `'solicitado'`).
+ * @returns Lista de agendamentos com dados do cliente, telefone, serviço e veículo.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarSolicitacoes(oficinaId: number, status?: string) {
   return db
     .prepare(
@@ -285,7 +381,14 @@ export function listarSolicitacoes(oficinaId: number, status?: string) {
     .all(oficinaId, status || 'solicitado');
 }
 
-// Agendamentos agrupados nas colunas do fluxo de atendimento (quadro kanban).
+/**
+ * Monta a estrutura do quadro Kanban de atendimento da oficina, distribuindo os agendamentos nas colunas
+ * (`solicitado`, `confirmado`, `em_andamento` e os últimos `concluido`) e calculando os totais por status.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Objeto com os cartões agrupados em `colunas` (incluindo contadores de fotos e itens) e o resumo em `totais`.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function montarQuadro(oficinaId: number) {
   const select = `SELECT a.*, u.nome AS cliente_nome, u.telefone AS cliente_tel,
         cs.nome AS servico, v.placa, v.marca, v.modelo, v.ano,
@@ -322,8 +425,17 @@ export function montarQuadro(oficinaId: number) {
   return { colunas, totais };
 }
 
-// Avança o agendamento no fluxo de atendimento (confirmar, recusar, iniciar, concluir, cancelar)
-// e notifica o cliente. As transições permitidas ficam em utils/atendimento.ts. Retorna o novo status.
+/**
+ * Executa uma transição de estado no fluxo de atendimento da oficina (`confirmar`, `recusar`, `iniciar`, `concluir`, `cancelar`),
+ * gerando número de Ordem de Serviço (OS) e item inicial de mão de obra ao iniciar, e notificando o cliente sobre a atualização.
+ *
+ * @param oficinaId - ID da oficina responsável pelo agendamento.
+ * @param agendamentoId - ID do agendamento que sofrerá a ação.
+ * @param acao - Nome da ação de transição solicitada.
+ * @param motivo - Justificativa opcional em casos de recusa ou cancelamento pela oficina.
+ * @returns Novo status atribuído ao agendamento após a transição.
+ * @throws {AppError} Lança erro 400 para ação inválida, 404 se o agendamento não existir ou 409 se a transição não for permitida no status atual.
+ */
 export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number, acao: unknown, motivo: unknown) {
   const transicao = obterTransicaoAtendimento(acao);
   if (!transicao) throw new AppError(400, 'Ação inválida');
@@ -339,7 +451,7 @@ export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number
   const motivoTexto = typeof motivo === 'string' ? motivo.trim() : '';
   const transaction = db.transaction(() => {
     if (acao === 'iniciar') {
-      // Abre a OS: número sequencial da oficina e o serviço agendado como relato inicial e mão de obra.
+      // Ao iniciar o atendimento, abre a OS com numeração sequencial própria da oficina e pré-cadastra o serviço agendado como mão de obra.
       db.prepare(
         `UPDATE agendamentos SET status='em_andamento', iniciado_em=datetime('now','localtime'),
              atualizado_em=datetime('now','localtime'),
@@ -425,7 +537,13 @@ export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number
   return transicao.para;
 }
 
-// Atendimentos concluídos, com a avaliação do cliente quando houver.
+/**
+ * Lista o histórico de atendimentos concluídos pela oficina, incluindo a nota e o comentário da avaliação do cliente quando disponíveis.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Lista de agendamentos concluídos ordenados da data mais recente para a mais antiga.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarHistoricoDaOficina(oficinaId: number) {
   return db
     .prepare(
@@ -445,6 +563,13 @@ export function listarHistoricoDaOficina(oficinaId: number) {
 
 // ─── OFICINA: REGISTRO DO ATENDIMENTO ───────────────
 
+/**
+ * Carrega as fotos, os itens lançados (com subtotal calculado por item) e o resumo financeiro do atendimento.
+ *
+ * @param agendamentoId - ID do agendamento consultado.
+ * @returns Objeto contendo a lista de `fotos`, lista de `itens` e os `totais` consolidados por categoria.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 function carregarRegistroAtendimento(agendamentoId: number) {
   const fotos = db
     .prepare('SELECT id, url, criado_em FROM agendamento_fotos WHERE agendamento_id=? ORDER BY id')
@@ -455,7 +580,15 @@ function carregarRegistroAtendimento(agendamentoId: number) {
   return { fotos, itens, totais: calcularTotaisAtendimento(itens) };
 }
 
-// O registro (fotos, textos e itens) só pode ser alterado com o atendimento em andamento.
+/**
+ * Verifica se o agendamento pertence à oficina e se está com status `em_andamento`,
+ * bloqueando alterações no registro técnico antes do início ou após a conclusão da Ordem de Serviço.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento a ser modificado.
+ * @returns Objeto com o `id` do atendimento validado para edição.
+ * @throws {AppError} Lança erro 404 se o agendamento não existir ou 409 se não estiver em andamento.
+ */
 function buscarAtendimentoEditavel(oficinaId: number, agendamentoId: number): { id: number } {
   const atendimento = db
     .prepare('SELECT id, status FROM agendamentos WHERE id=? AND oficina_id=?')
@@ -467,12 +600,26 @@ function buscarAtendimentoEditavel(oficinaId: number, agendamentoId: number): { 
   return atendimento;
 }
 
+/**
+ * Remove do disco o arquivo físico correspondente a uma foto de atendimento, usando `path.basename`
+ * para evitar travessia de diretório.
+ *
+ * @param urlOuNome - URL pública ou nome do arquivo da foto.
+ * @returns Não retorna valor.
+ */
 function removerArquivoFotoAtendimento(urlOuNome: string) {
   const arquivo = path.join(PASTA_FOTOS_ATENDIMENTO, path.basename(urlOuNome));
   if (fs.existsSync(arquivo)) fs.unlinkSync(arquivo);
 }
 
-// Detalhes de um agendamento e o registro do atendimento.
+/**
+ * Busca os dados completos de um agendamento da oficina juntamente com todo o seu registro técnico (fotos, itens e totais).
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento consultado.
+ * @returns Objeto com os dados do `agendamento`, `fotos`, `itens` e `totais`.
+ * @throws {AppError} Lança erro 404 caso o agendamento não exista ou não pertença à oficina.
+ */
 export function buscarAtendimento(oficinaId: number, agendamentoId: number) {
   const ag = db
     .prepare(
@@ -489,7 +636,15 @@ export function buscarAtendimento(oficinaId: number, agendamentoId: number) {
   return { agendamento: ag, ...carregarRegistroAtendimento(ag.id) };
 }
 
-// Defeito reclamado e descrição dos serviços.
+/**
+ * Salva os campos textuais de diagnóstico e execução da Ordem de Serviço (defeito reclamado e descrição dos serviços).
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param dados - Payload com `defeito_reclamado` e `descricao_servicos`.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 se os textos excederem o limite, 404 se não encontrado ou 409 se não estiver em andamento.
+ */
 export function salvarRegistro(oficinaId: number, agendamentoId: number, dados: unknown): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const resultado = validarRegistroAtendimento(dados);
@@ -499,7 +654,14 @@ export function salvarRegistro(oficinaId: number, agendamentoId: number, dados: 
   ).run(resultado.dados.defeito_reclamado, resultado.dados.descricao_servicos, atendimento.id);
 }
 
-// Conferido antes do upload, para que um envio recusado nunca grave o arquivo no disco.
+/**
+ * Valida previamente se o atendimento pode receber uma nova foto antes de o middleware gravar o arquivo no disco.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @returns Não retorna valor caso o envio seja permitido.
+ * @throws {AppError} Lança erro 400 se o limite de fotos foi atingido, 404 se o agendamento não existir ou 409 se não estiver em andamento.
+ */
 export function validarNovaFoto(oficinaId: number, agendamentoId: number): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const total = (
@@ -510,7 +672,16 @@ export function validarNovaFoto(oficinaId: number, agendamentoId: number): void 
   }
 }
 
-// Registra a foto já gravada pelo upload; se não for possível, apaga o arquivo para não deixar órfão.
+/**
+ * Registra no banco de dados uma foto recém-enviada para o atendimento; caso ocorra qualquer erro de validação
+ * ou persistência, exclui o arquivo físico para evitar arquivos órfãos no servidor.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param arquivo - Nome do arquivo salvo no diretório de uploads.
+ * @returns Objeto contendo o `id` do registro da foto e sua `url` pública.
+ * @throws {AppError} Lança erro 404 ou 409 caso o atendimento não seja editável.
+ */
 export function registrarFoto(oficinaId: number, agendamentoId: number, arquivo: string) {
   try {
     const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
@@ -525,6 +696,15 @@ export function registrarFoto(oficinaId: number, agendamentoId: number, arquivo:
   }
 }
 
+/**
+ * Exclui uma foto do registro do atendimento no banco de dados e apaga o respectivo arquivo físico do disco.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param fotoId - ID da foto a ser removida.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 404 se o agendamento ou a foto não existirem, ou 409 se o atendimento não estiver em andamento.
+ */
 export function removerFoto(oficinaId: number, agendamentoId: number, fotoId: number): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const foto = db
@@ -535,7 +715,15 @@ export function removerFoto(oficinaId: number, agendamentoId: number, fotoId: nu
   removerArquivoFotoAtendimento(foto.url);
 }
 
-// Peça instalada/retirada, produto ou mão de obra.
+/**
+ * Adiciona um item (peça instalada/retirada, produto ou mão de obra) à Ordem de Serviço de um atendimento em andamento.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param dados - Dados do item (tipo, código, descrição, quantidade, unidade e valor unitário).
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 se os dados forem inválidos ou o limite de itens for atingido, 404 se não encontrado ou 409 se não editável.
+ */
 export function adicionarItem(oficinaId: number, agendamentoId: number, dados: unknown): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const resultado = validarItemAtendimento(dados);
@@ -553,6 +741,16 @@ export function adicionarItem(oficinaId: number, agendamentoId: number, dados: u
   ).run(atendimento.id, tipo, codigo, descricao, quantidade, unidade, valor_unitario);
 }
 
+/**
+ * Atualiza os dados e valores de um item existente na Ordem de Serviço enquanto o atendimento está em andamento.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param itemId - ID do item a ser atualizado.
+ * @param dados - Novos dados validados para o item.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 para dados inválidos, 404 se o agendamento/item não existir ou 409 se o atendimento não estiver em andamento.
+ */
 export function atualizarItem(oficinaId: number, agendamentoId: number, itemId: number, dados: unknown): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const resultado = validarItemAtendimento(dados);
@@ -567,6 +765,15 @@ export function atualizarItem(oficinaId: number, agendamentoId: number, itemId: 
   if (!result.changes) throw new AppError(404, 'Item não encontrado.');
 }
 
+/**
+ * Remove um item lançado na Ordem de Serviço de um atendimento em andamento.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param agendamentoId - ID do agendamento em andamento.
+ * @param itemId - ID do item a ser excluído.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 404 se o agendamento ou item não for encontrado, ou 409 se o atendimento não estiver em andamento.
+ */
 export function removerItem(oficinaId: number, agendamentoId: number, itemId: number): void {
   const atendimento = buscarAtendimentoEditavel(oficinaId, agendamentoId);
   const result = db
@@ -575,7 +782,15 @@ export function removerItem(oficinaId: number, agendamentoId: number, itemId: nu
   if (!result.changes) throw new AppError(404, 'Item não encontrado.');
 }
 
-// Dados da ordem de serviço, liberada só depois da conclusão do atendimento.
+/**
+ * Recupera os dados consolidados para emissão da Ordem de Serviço (OS) após a conclusão do atendimento,
+ * mascarando o CPF do cliente para proteção de dados pessoais.
+ *
+ * @param oficinaId - ID da oficina responsável pelo atendimento.
+ * @param agendamentoId - ID do agendamento concluído.
+ * @returns Objeto contendo os dados da `os` (com CPF mascarado), identificação da `oficina`, `itens` executados e `totais`.
+ * @throws {AppError} Lança erro 404 se o agendamento não existir ou 409 se o atendimento ainda não tiver sido concluído ou não possuir número de OS.
+ */
 export function buscarOrdemDeServico(oficinaId: number, agendamentoId: number) {
   const os = db
     .prepare(
