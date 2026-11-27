@@ -6,6 +6,9 @@ import { hoje, mesAtual } from '../utils/datas';
 // Regras da oficina: aprovação, perfil, serviços próprios, disponibilidade semanal,
 // bloqueios de datas, métricas (painel e CSV) e notificações.
 
+/**
+ * Campos editáveis do perfil cadastral e de endereço de uma oficina mecânica.
+ */
 export interface DadosPerfilOficina {
   nome?: string;
   telefone?: string;
@@ -19,6 +22,9 @@ export interface DadosPerfilOficina {
   cep?: string;
 }
 
+/**
+ * Representa o expediente de atendimento de uma oficina em um dia específico da semana (0 = domingo a 6 = sábado).
+ */
 export interface DiaDisponibilidade {
   dia_semana: number;
   hora_inicio: string;
@@ -26,12 +32,18 @@ export interface DiaDisponibilidade {
   ativo: boolean;
 }
 
+/**
+ * Dados para criação de um período de bloqueio na agenda da oficina (férias, feriados ou manutenção).
+ */
 export interface DadosBloqueio {
   data_inicio?: string;
   data_fim?: string;
   motivo?: string;
 }
 
+/**
+ * Payload de entrada para criação ou edição de um serviço próprio oferecido pela oficina.
+ */
 export interface DadosServicoOficina {
   nome?: unknown;
   categoria?: unknown;
@@ -43,11 +55,25 @@ export interface DadosServicoOficina {
 
 // ─── APROVAÇÃO E PERFIL ─────────────────────────────
 
+/**
+ * Consulta os dados cadastrais e o status de aprovação da oficina associada ao usuário.
+ *
+ * @param oficinaId - ID do usuário correspondente à oficina.
+ * @returns Registro completo da tabela `oficinas` ou `null` caso não exista.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function buscarStatus(oficinaId: number) {
   return db.prepare('SELECT * FROM oficinas WHERE usuario_id=?').get(oficinaId) || null;
 }
 
-// Só oficina aprovada pelo administrador acessa os recursos da área da oficina.
+/**
+ * Garante que a oficina já tenha sido aprovada pelo administrador antes de liberar o acesso
+ * às funcionalidades operacionais da área da oficina.
+ *
+ * @param oficinaId - ID do usuário correspondente à oficina.
+ * @returns Não retorna valor caso a oficina esteja aprovada.
+ * @throws {AppError} Lança erro 403 contendo o status atual (`pendente` ou `rejeitada`) e o eventual motivo da rejeição.
+ */
 export function exigirOficinaAprovada(oficinaId: number): void {
   const oficina = db
     .prepare('SELECT status_aprovacao, motivo_rejeicao FROM oficinas WHERE usuario_id=?')
@@ -61,6 +87,13 @@ export function exigirOficinaAprovada(oficinaId: number): void {
   }
 }
 
+/**
+ * Busca os dados completos do perfil da oficina combinados com informações de contato da conta de usuário.
+ *
+ * @param oficinaId - ID do usuário correspondente à oficina.
+ * @returns Dados cadastrais da oficina juntamente com nome do responsável, e-mail e telefone.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function buscarPerfil(oficinaId: number) {
   return db
     .prepare(
@@ -70,6 +103,14 @@ export function buscarPerfil(oficinaId: number) {
     .get(oficinaId);
 }
 
+/**
+ * Atualiza os dados de contato do usuário responsável e as informações comerciais e de endereço da oficina.
+ *
+ * @param oficinaId - ID do usuário correspondente à oficina.
+ * @param dados - Novos dados de perfil e endereço da oficina.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha nas instruções de atualização no banco de dados.
+ */
 export function atualizarPerfil(oficinaId: number, dados: DadosPerfilOficina): void {
   const { nome, telefone, nome_fantasia, razao_social, logradouro, numero, bairro, cidade, uf, cep } = dados;
   db.prepare('UPDATE usuarios SET nome=?, telefone=? WHERE id=?').run(nome, telefone, oficinaId);
@@ -80,11 +121,26 @@ export function atualizarPerfil(oficinaId: number, dados: DadosPerfilOficina): v
 
 // ─── DISPONIBILIDADE E BLOQUEIOS ────────────────────
 
+/**
+ * Lista a grade semanal de horários de funcionamento configurada pela oficina.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Lista de registros de disponibilidade por dia da semana.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarDisponibilidade(oficinaId: number) {
   return db.prepare('SELECT * FROM disponibilidade WHERE oficina_id=?').all(oficinaId);
 }
 
-// Substitui a grade semanal inteira; dias inativos ou sem horário não são gravados.
+/**
+ * Substitui integralmente a grade semanal de disponibilidade da oficina em uma transação atômica,
+ * persistindo apenas os dias marcados como ativos e com horários de início e fim preenchidos.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param dias - Lista com a configuração de expediente de cada dia da semana.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha durante a transação no banco de dados.
+ */
 export function salvarDisponibilidade(oficinaId: number, dias: DiaDisponibilidade[]): void {
   const transaction = db.transaction(() => {
     db.prepare('DELETE FROM disponibilidade WHERE oficina_id=?').run(oficinaId);
@@ -99,19 +155,31 @@ export function salvarDisponibilidade(oficinaId: number, dias: DiaDisponibilidad
   transaction();
 }
 
+/**
+ * Lista todos os períodos de bloqueio de agenda cadastrados pela oficina, ordenados do mais recente ao mais antigo.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Lista de bloqueios de agenda da oficina.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarBloqueios(oficinaId: number) {
   return db.prepare('SELECT * FROM bloqueios WHERE oficina_id=? ORDER BY data_inicio DESC').all(oficinaId);
 }
 
-// Data e hora como envia o campo datetime-local (AAAA-MM-DDTHH:MM, segundos opcionais;
-// aceita espaço no lugar do "T"). Devolve o instante em milissegundos ou null se for inválida.
+/**
+ * Faz o parsing e validação estrita de uma string de data e hora no formato `AAAA-MM-DDTHH:MM` (com segundos opcionais
+ * e aceitando espaço no lugar de `T`), rejeitando datas calendárias inexistentes como 31 de fevereiro.
+ *
+ * @param valor - Valor bruto de data/hora enviado na requisição.
+ * @returns Timestamp em milissegundos (base UTC para comparação consistente) ou `null` se o formato ou a data for inválida.
+ */
 function lerDataHora(valor: unknown): number | null {
   if (typeof valor !== 'string') return null;
   const partes = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(valor);
   if (!partes) return null;
   const [ano, mes, dia, hora, minuto, segundo] = partes.slice(1).map((p) => Number(p || 0));
   const instante = new Date(Date.UTC(ano, mes - 1, dia, hora, minuto, segundo));
-  // O Date corrige datas impossíveis (31/02 vira 03/03): só é válida se nada mudou.
+  // O construtor Date faz rollover automático em datas impossíveis (ex.: 31/02 vira 03/03); confere se os componentes permaneceram idênticos.
   const igual =
     instante.getUTCFullYear() === ano &&
     instante.getUTCMonth() === mes - 1 &&
@@ -122,6 +190,14 @@ function lerDataHora(valor: unknown): number | null {
   return igual ? instante.getTime() : null;
 }
 
+/**
+ * Registra um novo período de bloqueio na agenda da oficina, impedindo novos agendamentos no intervalo informado.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param dados - Objeto com `data_inicio`, `data_fim` e `motivo` opcional.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 422 caso as datas sejam inválidas ou o término não seja posterior ao início.
+ */
 export function criarBloqueio(oficinaId: number, dados: DadosBloqueio): void {
   const { data_inicio, data_fim, motivo } = dados;
   const inicio = lerDataHora(data_inicio);
@@ -139,12 +215,27 @@ export function criarBloqueio(oficinaId: number, dados: DadosBloqueio): void {
   );
 }
 
+/**
+ * Remove um período de bloqueio da agenda da oficina.
+ *
+ * @param oficinaId - ID da oficina proprietária do bloqueio.
+ * @param bloqueioId - ID do bloqueio a ser excluído.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na exclusão no banco de dados.
+ */
 export function removerBloqueio(oficinaId: number, bloqueioId: number): void {
   db.prepare('DELETE FROM bloqueios WHERE id=? AND oficina_id=?').run(bloqueioId, oficinaId);
 }
 
 // ─── SERVIÇOS PRÓPRIOS ──────────────────────────────
 
+/**
+ * Lista todos os serviços oferecidos pela oficina e as categorias distintas vinculadas a esses serviços.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Objeto contendo a lista de ofertas em `meus_servicos` e as `categorias` utilizadas pela oficina.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarServicos(oficinaId: number) {
   const meus = db
     .prepare(
@@ -166,7 +257,14 @@ export function listarServicos(oficinaId: number) {
   return { meus_servicos: meus, categorias };
 }
 
-// Nome (até 100), categoria (até 80), modalidade de preço, preço (exceto orçamento) e duração (1 a 1440 min).
+/**
+ * Valida os atributos obrigatórios e limites de um serviço da oficina: nome (até 100 caracteres),
+ * categoria (até 80 caracteres), modalidade de preço (`fixo`, `a_partir_de` ou `orcamento`),
+ * valor não negativo (quando não for sob orçamento) e duração entre 1 e 1440 minutos.
+ *
+ * @param servico - Objeto com os dados do serviço a validar.
+ * @returns Mensagem de erro de validação ou `null` quando todos os campos são válidos.
+ */
 function validarServicoOficina(servico: DadosServicoOficina): string | null {
   if (typeof servico.nome !== 'string' || !servico.nome.trim()) return 'Nome do serviço é obrigatório.';
   if (servico.nome.trim().length > 100) return 'O nome deve ter no máximo 100 caracteres.';
@@ -188,12 +286,21 @@ function validarServicoOficina(servico: DadosServicoOficina): string | null {
   return null;
 }
 
-// Cada oficina tem o próprio registro no catálogo, para editar nome e categoria sem afetar as demais.
+/**
+ * Cria um novo serviço exclusivo para a oficina, inserindo tanto o item no catálogo quanto o vínculo
+ * de preço e duração em `oficina_servicos` dentro de uma transação.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param dados - Dados do serviço (nome, categoria, descrição, modalidade de preço, preço e duração).
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 caso qualquer campo do serviço seja inválido.
+ */
 export function criarServico(oficinaId: number, dados: DadosServicoOficina): void {
   const { nome, categoria, descricao, preco_modalidade, preco, duracao } = dados;
   const validationError = validarServicoOficina({ nome, categoria, preco_modalidade, preco, duracao });
   if (validationError) throw new AppError(400, validationError);
 
+  // Cada oficina possui seu próprio registro em catalogo_servicos para permitir edições isoladas de nome e categoria.
   const transaction = db.transaction(() => {
     const service = db
       .prepare('INSERT INTO catalogo_servicos (nome, categoria, descricao) VALUES (?, ?, ?)')
@@ -215,6 +322,15 @@ export function criarServico(oficinaId: number, dados: DadosServicoOficina): voi
   transaction();
 }
 
+/**
+ * Atualiza o nome, categoria, descrição, modalidade de preço, valor e duração de um serviço pertencente à oficina.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param ofertaId - ID do vínculo do serviço em `oficina_servicos`.
+ * @param dados - Novos dados para o serviço.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 para dados inválidos ou 404 caso o serviço não pertença à oficina.
+ */
 export function atualizarServico(oficinaId: number, ofertaId: number, dados: DadosServicoOficina): void {
   const { nome, categoria, descricao, preco_modalidade, preco, duracao } = dados;
   const validationError = validarServicoOficina({ nome, categoria, preco_modalidade, preco, duracao });
@@ -245,6 +361,14 @@ export function atualizarServico(oficinaId: number, ofertaId: number, dados: Dad
   transaction();
 }
 
+/**
+ * Remove uma oferta de serviço do catálogo ativo da oficina.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @param ofertaId - ID da oferta em `oficina_servicos` a ser removida.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 404 caso a oferta de serviço não seja encontrada para a oficina.
+ */
 export function removerServico(oficinaId: number, ofertaId: number): void {
   const result = db.prepare('DELETE FROM oficina_servicos WHERE id=? AND oficina_id=?').run(ofertaId, oficinaId);
   if (!result.changes) throw new AppError(404, 'Serviço não encontrado.');
@@ -252,7 +376,14 @@ export function removerServico(oficinaId: number, ofertaId: number): void {
 
 // ─── MÉTRICAS ───────────────────────────────────────
 
-// Indicadores e histórico de atendimentos concluídos em CSV (separador ";").
+/**
+ * Gera o conteúdo de um relatório CSV (separado por ponto e vírgula) com os indicadores consolidados de desempenho,
+ * receita, reputação e o histórico detalhado de todos os atendimentos concluídos pela oficina.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns String formatada em CSV pronta para exportação/download.
+ * @throws {Error} Caso ocorra falha nas consultas ao banco de dados.
+ */
 export function gerarCsvMetricas(oficinaId: number): string {
   const totals = db
     .prepare(
@@ -334,7 +465,14 @@ export function gerarCsvMetricas(oficinaId: number): string {
   );
 }
 
-// Painel da oficina: totais por status, receita (total e do mês), nota, agendamentos de hoje e pendentes.
+/**
+ * Calcula os indicadores do painel gerencial (dashboard) da oficina: contagem de agendamentos por status,
+ * receita acumulada e mensal, nota média, compromissos ativos do dia atual (fuso de Brasília) e solicitações pendentes.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Objeto consolidado com todas as métricas operacionais e financeiras da oficina.
+ * @throws {Error} Caso ocorra falha nas consultas ao banco de dados.
+ */
 export function calcularMetricas(oficinaId: number) {
   const porStatus = db
     .prepare('SELECT status, COUNT(*) as c FROM agendamentos WHERE oficina_id=? GROUP BY status')
@@ -396,6 +534,13 @@ export function calcularMetricas(oficinaId: number) {
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
+/**
+ * Lista as 50 notificações mais recentes destinadas à oficina e o total de notificações ainda não lidas.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Objeto contendo a lista de `notificacoes` e o contador `nao_lidas`.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarNotificacoes(oficinaId: number) {
   const notificacoes = db
     .prepare('SELECT * FROM notificacoes WHERE usuario_id=? ORDER BY criado_em DESC LIMIT 50')
@@ -406,6 +551,13 @@ export function listarNotificacoes(oficinaId: number) {
   return { notificacoes, nao_lidas: naoLidas };
 }
 
+/**
+ * Marca todas as notificações da oficina como lidas.
+ *
+ * @param oficinaId - ID da oficina autenticada.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na atualização no banco de dados.
+ */
 export function marcarTodasComoLidas(oficinaId: number): void {
   db.prepare('UPDATE notificacoes SET lida=1 WHERE usuario_id=?').run(oficinaId);
 }

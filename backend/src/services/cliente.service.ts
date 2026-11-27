@@ -6,6 +6,9 @@ import { garantirOficinaVisivel } from './agendamento.service';
 // Regras do cliente: vitrine e busca de oficinas, perfil público da oficina,
 // veículos, avaliações, favoritos e notificações.
 
+/**
+ * Parâmetros de filtro e coordenadas geográficas utilizados na busca pública de oficinas.
+ */
 export interface FiltrosBusca {
   q?: unknown;
   categoria?: unknown;
@@ -14,6 +17,9 @@ export interface FiltrosBusca {
   lng: number;
 }
 
+/**
+ * Estrutura de entrada para cadastro e atualização de veículos do cliente.
+ */
 export interface DadosVeiculo {
   placa?: unknown;
   marca?: unknown;
@@ -22,12 +28,21 @@ export interface DadosVeiculo {
   tipo?: unknown;
 }
 
+/**
+ * Dados enviados pelo cliente ao avaliar um atendimento concluído.
+ */
 export interface DadosAvaliacao {
   agendamento_id?: number;
   estrelas?: number;
   comentario?: string;
 }
 
+/**
+ * Normaliza um texto de busca removendo acentos (diacríticos), convertendo para minúsculas e eliminando espaços nas extremidades.
+ *
+ * @param value - Valor bruto a ser normalizado.
+ * @returns String limpa e sem acentuação para comparação insensível a caixa e acentos.
+ */
 function normalizarBusca(value: unknown): string {
   return String(value || '')
     .normalize('NFD')
@@ -36,6 +51,12 @@ function normalizarBusca(value: unknown): string {
     .trim();
 }
 
+/**
+ * Lista todas as categorias distintas de serviços que possuem ofertas ativas em oficinas aprovadas e com conta ativa.
+ *
+ * @returns Lista de objetos contendo o nome de cada `categoria` disponível na plataforma.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 function listarCategoriasAtivas() {
   return db
     .prepare(
@@ -51,14 +72,21 @@ function listarCategoriasAtivas() {
 
 // ─── VITRINE E BUSCA ────────────────────────────────
 
-// Categorias com oficinas ativas e até 6 oficinas: as mais próximas quando há localização,
-// senão as mais bem avaliadas.
+/**
+ * Carrega os dados da tela inicial (vitrine) do cliente, retornando as categorias ativas e até 6 oficinas em destaque:
+ * prioriza as mais próximas das coordenadas do cliente ou, na ausência de geolocalização, as de maior nota média.
+ *
+ * @param lat - Latitude atual do cliente (`NaN` quando não informada).
+ * @param lng - Longitude atual do cliente (`NaN` quando não informada).
+ * @returns Objeto contendo a lista de `categorias` ativas e as `oficinas` em destaque.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function carregarHome(lat: number, lng: number) {
   const categorias = listarCategoriasAtivas();
 
   let oficinas;
   if (!isNaN(lat) && !isNaN(lng)) {
-    // Ordenar por distância usando fórmula de Haversine simplificada
+    // Ordena por proximidade usando o quadrado da distância euclidiana em graus (aproximação planar rápida para ranking local).
     oficinas = db
       .prepare(
         `SELECT o.*, u.nome,
@@ -79,7 +107,14 @@ export function carregarHome(lat: number, lng: number) {
   return { categorias, oficinas };
 }
 
-// Busca por nome da oficina ou do serviço, categoria e cidade (sem diferenciar acentos).
+/**
+ * Pesquisa oficinas aprovadas e ativas filtrando por termo livre (nome fantasia ou nome do serviço), categoria e cidade,
+ * ordenando por proximidade geográfica quando há coordenadas válidas ou por nota média, e anexando prévia de até 3 serviços.
+ *
+ * @param filtros - Critérios de busca (`q`, `categoria`, `cidade`, `lat`, `lng`).
+ * @returns Objeto com a lista desduplicada de `oficinas` (com `servicos_preview`) e as `categorias` ativas.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function buscarOficinas(filtros: FiltrosBusca) {
   const q = normalizarBusca(filtros.q);
   const categoria = normalizarBusca(filtros.categoria);
@@ -94,6 +129,7 @@ export function buscarOficinas(filtros: FiltrosBusca) {
                WHERE o.status_aprovacao='aprovada' AND u.status='ativo'`;
   const params: any[] = [];
   if (!isNaN(lat) && !isNaN(lng)) {
+    // Calcula distância quadrática em relação às coordenadas do usuário para ordenar da mais próxima à mais distante.
     sql = sql.replace(
       'SELECT DISTINCT o.*, u.nome, u.telefone',
       `SELECT DISTINCT o.*, u.nome, u.telefone, ((o.latitude - ${lat}) * (o.latitude - ${lat}) + (o.longitude - ${lng}) * (o.longitude - ${lng})) AS dist`
@@ -112,6 +148,7 @@ export function buscarOficinas(filtros: FiltrosBusca) {
       const categoriaServico = normalizarBusca(oficina.servico_categoria);
       const cidadeOficina = normalizarBusca(oficina.cidade);
 
+      // Compatibiliza a categoria unificada "Scanner / Diagnóstico" com registros legados cadastrados apenas como "Diagnóstico".
       const categoriaCompatível =
         categoria === 'scanner / diagnostico'
           ? categoriaServico === 'scanner / diagnostico' || categoriaServico === 'diagnostico'
@@ -123,6 +160,7 @@ export function buscarOficinas(filtros: FiltrosBusca) {
         (!cidade || cidadeOficina.includes(cidade))
       );
     }) as any[];
+  // Como o JOIN com serviços gera múltiplas linhas por oficina, remove duplicatas preservando a primeira ocorrência (e a ordem).
   const oficinas = oficinasFiltradas.filter(
     (oficina, index, resultados) =>
       resultados.findIndex((resultado) => resultado.usuario_id === oficina.usuario_id) === index
@@ -143,6 +181,14 @@ export function buscarOficinas(filtros: FiltrosBusca) {
 
 // ─── PERFIL PÚBLICO DA OFICINA ──────────────────────
 
+/**
+ * Obtém os dados do perfil público de uma oficina aprovada e ativa, incluindo seu catálogo de serviços ativos,
+ * grade semanal de horários de funcionamento e as 5 avaliações visíveis mais recentes.
+ *
+ * @param oficinaId - ID de usuário da oficina consultada.
+ * @returns Objeto contendo `oficina`, `servicos`, `disponibilidade` e `avaliacoes`.
+ * @throws {AppError} Lança erro 404 caso a oficina não exista, não esteja aprovada ou esteja com conta inativa.
+ */
 export function buscarPerfilOficina(oficinaId: number) {
   const oficina = db
     .prepare(
@@ -175,6 +221,13 @@ export function buscarPerfilOficina(oficinaId: number) {
   return { oficina, servicos, disponibilidade, avaliacoes };
 }
 
+/**
+ * Lista todas as avaliações públicas (não ocultadas pela moderação) de uma oficina visível.
+ *
+ * @param oficinaId - ID da oficina consultada.
+ * @returns Lista completa de avaliações visíveis ordenadas da mais recente para a mais antiga.
+ * @throws {AppError} Lança erro 404 caso a oficina não esteja ativa e aprovada.
+ */
 export function listarAvaliacoesDaOficina(oficinaId: number) {
   garantirOficinaVisivel(oficinaId);
   return db
@@ -188,6 +241,9 @@ export function listarAvaliacoesDaOficina(oficinaId: number) {
 
 // ─── VEÍCULOS ───────────────────────────────────────
 
+/**
+ * Dados do veículo após validação e normalização de placa, ano e categoria.
+ */
 interface VeiculoValidado {
   placa: string;
   marca: string;
@@ -196,7 +252,13 @@ interface VeiculoValidado {
   tipo: string;
 }
 
-// Placa no padrão antigo (ABC-1234) ou Mercosul (ABC1D23), ano entre 1980 e 2030, carro ou moto.
+/**
+ * Valida e normaliza os dados de um veículo, exigindo placa no formato brasileiro antigo (`ABC-1234`)
+ * ou padrão Mercosul (`ABC1D23`), ano opcional entre 1980 e 2030, e tipo restrito a `'carro'` ou `'moto'`.
+ *
+ * @param body - Dados brutos informados pelo cliente.
+ * @returns Objeto contendo `dados` normalizados em caso de sucesso ou `error` com a mensagem de validação.
+ */
 function validarDadosVeiculo(body: DadosVeiculo): { error: string } | { dados: VeiculoValidado } {
   const { placa, marca, modelo } = body;
   if (
@@ -222,13 +284,22 @@ function validarDadosVeiculo(body: DadosVeiculo): { error: string } | { dados: V
   const tipo = body.tipo || 'carro';
   if (tipo !== 'carro' && tipo !== 'moto') return { error: 'Tipo de veículo inválido.' };
 
+  // Padroniza placas antigas com hífen (ABC-1234) e mantém placas Mercosul sem separador (ABC1D23).
   const placaNormalizada = /^[A-Z]{3}\d{4}$/.test(placaSemSeparadores)
     ? `${placaSemSeparadores.slice(0, 3)}-${placaSemSeparadores.slice(3)}`
     : placaSemSeparadores;
   return { dados: { placa: placaNormalizada, marca: marca.trim(), modelo: modelo.trim(), ano, tipo } };
 }
 
-// Compara a placa sem hífen e espaços, para "ABC-1234" e "ABC1234" contarem como a mesma.
+/**
+ * Verifica se já existe um veículo cadastrado no sistema com a mesma placa (ignorando hífen, espaços e caixa),
+ * permitindo excluir um ID específico da verificação durante edições.
+ *
+ * @param placa - Placa a ser verificada.
+ * @param id - ID opcional do próprio veículo em atualização para não acusar conflito consigo mesmo.
+ * @returns Registro contendo o `id` do veículo conflitante ou `undefined` se a placa estiver livre.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 function placaJaCadastrada(placa: string, id?: number) {
   return db
     .prepare(
@@ -240,10 +311,25 @@ function placaJaCadastrada(placa: string, id?: number) {
     .get(placa.replace(/[\s-]/g, '').toUpperCase(), id ?? null, id ?? null);
 }
 
+/**
+ * Lista todos os veículos cadastrados na garagem de um cliente.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @returns Array com os veículos pertencentes ao cliente.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarVeiculos(clienteId: number) {
   return db.prepare('SELECT * FROM veiculos WHERE cliente_id=?').all(clienteId);
 }
 
+/**
+ * Cadastra um novo veículo para o cliente após validar formato de placa, unicidade global no sistema e integridade da conta.
+ *
+ * @param clienteId - ID do cliente proprietário do veículo.
+ * @param dados - Dados do veículo (placa, marca, modelo, ano, tipo).
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 se os dados forem inválidos, se a placa já estiver em uso ou se a conta do cliente for inválida, ou 500 em erro inesperado.
+ */
 export function cadastrarVeiculo(clienteId: number, dados: DadosVeiculo): void {
   comMensagemDeFalha('Erro ao cadastrar veículo.', () => {
     const resultado = validarDadosVeiculo(dados);
@@ -267,6 +353,15 @@ export function cadastrarVeiculo(clienteId: number, dados: DadosVeiculo): void {
   });
 }
 
+/**
+ * Atualiza os dados cadastrais de um veículo pertencente ao cliente, garantindo que a nova placa não colida com outro veículo.
+ *
+ * @param clienteId - ID do cliente proprietário.
+ * @param veiculoId - ID do veículo a ser atualizado.
+ * @param dados - Novos atributos do veículo.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 se o ID/dados forem inválidos ou a placa já pertencer a outro registro, ou 404 se o veículo não for encontrado.
+ */
 export function atualizarVeiculo(clienteId: number, veiculoId: number, dados: DadosVeiculo): void {
   comMensagemDeFalha('Erro ao atualizar veículo.', () => {
     if (!Number.isInteger(veiculoId) || veiculoId <= 0) throw new AppError(400, 'Veículo inválido.');
@@ -292,8 +387,15 @@ export function atualizarVeiculo(clienteId: number, veiculoId: number, dados: Da
   });
 }
 
-// Veículo com agendamento não cancelado não pode ser excluído; os agendamentos
-// cancelados (e suas avaliações) são removidos junto com o veículo.
+/**
+ * Remove um veículo do cliente, impedindo a exclusão caso existam agendamentos não cancelados vinculados a ele
+ * e limpando em cascata agendamentos cancelados e eventuais avaliações associadas.
+ *
+ * @param clienteId - ID do cliente proprietário.
+ * @param veiculoId - ID do veículo a ser removido.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 para ID inválido, 404 se o veículo não existir ou 409 se houver agendamento ativo/concluído vinculado.
+ */
 export function removerVeiculo(clienteId: number, veiculoId: number): void {
   comMensagemDeFalha('Não foi possível remover o veículo.', () => {
     if (isNaN(veiculoId)) throw new AppError(400, 'Veículo inválido.');
@@ -321,7 +423,14 @@ export function removerVeiculo(clienteId: number, veiculoId: number): void {
 
 // ─── AVALIAÇÕES ─────────────────────────────────────
 
-// Nota média e total consideram só as avaliações visíveis (não ocultadas pelo admin).
+/**
+ * Recalcula e persiste a nota média e o total de avaliações de uma oficina, considerando exclusivamente
+ * avaliações visíveis (`ocultada = 0`).
+ *
+ * @param oficinaId - ID da oficina cuja reputação será atualizada.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na atualização do banco de dados.
+ */
 export function recalcularNotaOficina(oficinaId: number): void {
   db.prepare(
     `UPDATE oficinas SET
@@ -331,8 +440,16 @@ export function recalcularNotaOficina(oficinaId: number): void {
   ).run(oficinaId, oficinaId, oficinaId);
 }
 
-// O cliente avalia (1 a 5 estrelas) um atendimento concluído dele, uma única vez:
-// a repetição esbarra na UNIQUE de avaliacoes.agendamento_id (409 no tratarErros).
+/**
+ * Registra a avaliação do cliente (1 a 5 estrelas e comentário opcional) para um atendimento concluído
+ * e atualiza transacionalmente a nota média da oficina.
+ *
+ * @param clienteId - ID do cliente autor da avaliação.
+ * @param dados - Objeto com `agendamento_id`, `estrelas` (1 a 5) e `comentario`.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 400 se a nota for inválida ou se o agendamento não pertencer ao cliente/não estiver concluído.
+ * @throws {Error} Lança erro de restrição `UNIQUE` do SQLite caso o agendamento já tenha sido avaliado anteriormente.
+ */
 export function avaliarAtendimento(clienteId: number, dados: DadosAvaliacao): void {
   const { agendamento_id, estrelas, comentario } = dados;
   if (!agendamento_id || !estrelas || estrelas < 1 || estrelas > 5) {
@@ -354,6 +471,13 @@ export function avaliarAtendimento(clienteId: number, dados: DadosAvaliacao): vo
 
 // ─── FAVORITOS ──────────────────────────────────────
 
+/**
+ * Lista as oficinas favoritadas pelo cliente que permanecem aprovadas e com conta ativa.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @returns Lista de oficinas favoritas com dados de localização, avaliação e telefone.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarFavoritos(clienteId: number) {
   return db
     .prepare(
@@ -367,15 +491,39 @@ export function listarFavoritos(clienteId: number) {
     .all(clienteId);
 }
 
+/**
+ * Adiciona uma oficina visível à lista de favoritos do cliente (operação idempotente via `INSERT OR IGNORE`).
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @param oficinaId - ID da oficina a ser favoritada.
+ * @returns Não retorna valor.
+ * @throws {AppError} Lança erro 404 caso a oficina não esteja ativa e aprovada.
+ */
 export function favoritarOficina(clienteId: number, oficinaId: number): void {
   garantirOficinaVisivel(oficinaId);
   db.prepare('INSERT OR IGNORE INTO favoritos (cliente_id, oficina_id) VALUES (?, ?)').run(clienteId, oficinaId);
 }
 
+/**
+ * Remove uma oficina da lista de favoritos do cliente.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @param oficinaId - ID da oficina a ser removida dos favoritos.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na exclusão no banco de dados.
+ */
 export function desfavoritarOficina(clienteId: number, oficinaId: number): void {
   db.prepare('DELETE FROM favoritos WHERE cliente_id=? AND oficina_id=?').run(clienteId, oficinaId);
 }
 
+/**
+ * Verifica se uma determinada oficina ativa e aprovada está marcada como favorita pelo cliente.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @param oficinaId - ID da oficina consultada.
+ * @returns `true` se a oficina estiver favoritada e visível, ou `false` caso contrário.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function oficinaEstaFavoritada(clienteId: number, oficinaId: number): boolean {
   const fav = db
     .prepare(
@@ -390,6 +538,13 @@ export function oficinaEstaFavoritada(clienteId: number, oficinaId: number): boo
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
 
+/**
+ * Lista as 50 notificações mais recentes do cliente e contabiliza o total de notificações não lidas.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @returns Objeto contendo o array de `notificacoes` e a contagem `nao_lidas`.
+ * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
+ */
 export function listarNotificacoes(clienteId: number) {
   const notificacoes = db
     .prepare('SELECT * FROM notificacoes WHERE usuario_id=? ORDER BY criado_em DESC LIMIT 50')
@@ -400,10 +555,25 @@ export function listarNotificacoes(clienteId: number) {
   return { notificacoes, nao_lidas: naoLidas.total };
 }
 
+/**
+ * Marca todas as notificações do cliente como lidas.
+ *
+ * @param clienteId - ID do cliente autenticado.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na atualização do banco de dados.
+ */
 export function marcarTodasComoLidas(clienteId: number): void {
   db.prepare('UPDATE notificacoes SET lida=1 WHERE usuario_id=?').run(clienteId);
 }
 
+/**
+ * Marca uma notificação específica do cliente como lida.
+ *
+ * @param clienteId - ID do cliente destinatário da notificação.
+ * @param notificacaoId - ID da notificação a ser marcada como lida.
+ * @returns Não retorna valor.
+ * @throws {Error} Caso ocorra falha na atualização do banco de dados.
+ */
 export function marcarComoLida(clienteId: number, notificacaoId: number): void {
   db.prepare('UPDATE notificacoes SET lida=1 WHERE id=? AND usuario_id=?').run(notificacaoId, clienteId);
 }

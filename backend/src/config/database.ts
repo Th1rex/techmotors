@@ -28,51 +28,127 @@ if (!fs.existsSync(dataDir)) {
 // Mantém a interface usada pelas rotas (prepare/get/all/run, pragma,
 // transaction, lastInsertRowid) sem exigir módulo nativo.
 
+/**
+ * Resultado retornado pela execução de comandos de escrita (INSERT, UPDATE, DELETE) no SQLite.
+ */
 type RunResult = { changes: number; lastInsertRowid: number | bigint };
 
-// node:sqlite não aceita `undefined` como bind; normalizamos para `null`.
+/**
+ * Normaliza parâmetros de bind para o módulo nativo `node:sqlite`, convertendo `undefined` em `null`
+ * para evitar erros de tipo em campos opcionais das queries da plataforma TechMotors.
+ *
+ * @param params - Lista de valores posicionais enviados para a instrução SQL preparada.
+ * @returns Lista de parâmetros com valores `undefined` substituídos por `null`.
+ */
 function normalizeParams(params: unknown[]): unknown[] {
   return params.map((p) => (p === undefined ? null : p));
 }
 
+/**
+ * Encapsula um `StatementSync` do `node:sqlite` expondo a mesma assinatura síncrona
+ * do `better-sqlite3` utilizada pelos serviços da TechMotors.
+ */
 class PreparedStatement {
+  /**
+   * Inicializa o wrapper com a instrução SQL já compilada pelo driver nativo.
+   *
+   * @param stmt - Instrução síncrona compilada pelo `node:sqlite`.
+   */
   constructor(private stmt: StatementSync) {}
 
+  /**
+   * Executa uma instrução SQL de escrita (INSERT, UPDATE ou DELETE) com parâmetros normalizados.
+   *
+   * @param params - Valores posicionais para bind na query SQL.
+   * @returns Objeto contendo a quantidade de linhas afetadas (`changes`) e o ID gerado (`lastInsertRowid`).
+   * @throws {Error} Caso ocorra violação de constraint (UNIQUE, FOREIGN KEY, CHECK) ou erro de sintaxe SQL.
+   */
   run(...params: unknown[]): RunResult {
     const r = this.stmt.run(...(normalizeParams(params) as never[]));
     return { changes: Number(r.changes), lastInsertRowid: r.lastInsertRowid as number | bigint };
   }
 
+  /**
+   * Executa uma consulta SQL e retorna apenas a primeira linha encontrada.
+   *
+   * @param params - Valores posicionais para bind nos filtros da consulta.
+   * @returns Registro encontrado ou `undefined` quando não houver correspondência.
+   * @throws {Error} Caso ocorra falha na execução da consulta pelo SQLite.
+   */
   get(...params: unknown[]): unknown {
     return this.stmt.get(...(normalizeParams(params) as never[]));
   }
 
+  /**
+   * Executa uma consulta SQL e retorna todas as linhas resultantes.
+   *
+   * @param params - Valores posicionais para bind nos filtros da consulta.
+   * @returns Lista de registros retornados pela consulta (vazia se não houver resultados).
+   * @throws {Error} Caso ocorra falha na execução da consulta pelo SQLite.
+   */
   all(...params: unknown[]): unknown[] {
     return this.stmt.all(...(normalizeParams(params) as never[]));
   }
 }
 
+/**
+ * Adaptador sobre o `DatabaseSync` nativo do Node.js que preserva a API do `better-sqlite3`
+ * (`prepare`, `exec`, `pragma` e `transaction`) para persistência de dados da TechMotors.
+ */
 class DatabaseAdapter {
   private raw: DatabaseSync;
 
+  /**
+   * Abre ou cria o arquivo de banco de dados SQLite no caminho informado.
+   *
+   * @param dbPath - Caminho absoluto do arquivo `.db` no sistema de arquivos.
+   * @throws {Error} Caso o arquivo ou diretório não possa ser aberto pelo SQLite.
+   */
   constructor(dbPath: string) {
     this.raw = new DatabaseSync(dbPath);
   }
 
+  /**
+   * Compila uma instrução SQL parametrizada para execução repetida ou segura contra SQL Injection.
+   *
+   * @param sql - Comando ou consulta SQL com placeholders (`?`).
+   * @returns Instância de `PreparedStatement` pronta para execução (`run`, `get` ou `all`).
+   * @throws {Error} Caso a instrução SQL contenha erro de sintaxe ou referencie tabela/coluna inexistente.
+   */
   prepare(sql: string): PreparedStatement {
     return new PreparedStatement(this.raw.prepare(sql));
   }
 
+  /**
+   * Executa um ou mais comandos SQL diretamente sem retorno de linhas (ideal para DDL e scripts de migração).
+   *
+   * @param sql - Bloco de instruções SQL separadas por ponto e vírgula.
+   * @returns Não retorna valor (`void`).
+   * @throws {Error} Caso alguma instrução do lote falhe durante a execução.
+   */
   exec(sql: string): void {
     this.raw.exec(sql);
   }
 
-  // Compat: better-sqlite3 usa db.pragma('chave = valor')
+  /**
+   * Executa uma diretiva `PRAGMA` no SQLite para configurar comportamento do motor (ex.: `WAL`, `foreign_keys`).
+   *
+   * @param source - Expressão do pragma no formato `'chave = valor'`.
+   * @returns Não retorna valor (`void`).
+   * @throws {Error} Caso a diretiva PRAGMA seja inválida ou falhe.
+   */
   pragma(source: string): void {
     this.raw.exec(`PRAGMA ${source}`);
   }
 
-  // Compat: retorna uma função que executa fn dentro de uma transação.
+  /**
+   * Envolve uma função de negócio em uma transação atômica (`BEGIN` / `COMMIT` / `ROLLBACK`),
+   * garantindo consistência em operações que alteram múltiplas tabelas da TechMotors.
+   *
+   * @param fn - Função síncrona contendo as operações de banco que devem executar atomicamente.
+   * @returns Função encapsulada com a mesma assinatura de `fn` que gerencia a transação automaticamente.
+   * @throws {Error} Propaga qualquer erro lançado por `fn` após desfazer a transação com `ROLLBACK`.
+   */
   transaction<T extends (...args: unknown[]) => unknown>(fn: T): T {
     const raw = this.raw;
     const wrapped = (...args: unknown[]): unknown => {
@@ -90,12 +166,24 @@ class DatabaseAdapter {
   }
 }
 
+/**
+ * Instância singleton do adaptador SQLite compartilhada por todos os serviços da TechMotors.
+ */
 const db = new DatabaseAdapter(DB_PATH);
 
 // Configurações de performance
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
+/**
+ * Inicializa o esquema completo do banco de dados da TechMotors (usuários, clientes, oficinas,
+ * veículos, catálogo de serviços, disponibilidade, bloqueios, agendamentos, fotos/itens de OS,
+ * avaliações, favoritos e notificações), popula dados iniciais de demonstração quando vazio
+ * e executa as migrações incrementais pendentes.
+ *
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha na criação das tabelas, no seed inicial ou nas migrações de schema.
+ */
 export function initDatabase() {
   // Criar tabelas
   db.exec(`
@@ -271,9 +359,15 @@ export function initDatabase() {
   migrateHorarioUnicoSoParaAtivos();
 }
 
-// Isolado porque as migrações do agendamento recriam a tabela: o SQLite não permite
-// alterar a CHECK constraint de uma coluna nem remover uma UNIQUE declarada na tabela.
-// A unicidade do horário fica no índice parcial idx_agendamentos_horario_ativo.
+/**
+ * Gera o comando DDL `CREATE TABLE` para a tabela de agendamentos (ou sua tabela temporária durante migrações).
+ * Isolado porque o SQLite não suporta `ALTER TABLE` para modificar `CHECK` constraints de status
+ * ou remover `UNIQUE` constraints declaradas diretamente na tabela; a unicidade de horário ativo
+ * é garantida separadamente pelo índice parcial `idx_agendamentos_horario_ativo`.
+ *
+ * @param nomeTabela - Nome da tabela a ser criada (`'agendamentos'` ou `'agendamentos_nova'`).
+ * @returns String SQL contendo a instrução `CREATE TABLE IF NOT EXISTS` completa com campos de OS e atendimento.
+ */
 function sqlTabelaAgendamentos(nomeTabela: string): string {
   return `
     CREATE TABLE IF NOT EXISTS ${nomeTabela} (
@@ -301,10 +395,17 @@ function sqlTabelaAgendamentos(nomeTabela: string): string {
     );`;
 }
 
-// Procedimento recomendado pelo SQLite para alterar uma tabela: criar a nova, copiar,
-// apagar a antiga e renomear. Precisa rodar dentro de transação e com foreign_keys
-// desligado: com ele ligado o DROP faria um DELETE implícito nas tabelas filhas
-// (avaliações), e o PRAGMA não tem efeito dentro de transação.
+/**
+ * Recria a tabela `agendamentos` preservando os registros existentes, a sequência do `AUTOINCREMENT`
+ * e a integridade referencial com tabelas filhas (`avaliacoes`, `agendamento_fotos` e `agendamento_itens`).
+ * Deve ser executada dentro de uma transação com `PRAGMA foreign_keys = OFF` definido antes da transação,
+ * evitando que o `DROP TABLE` acione exclusões em cascata nas avaliações e itens da Ordem de Serviço.
+ *
+ * @param colunas - Lista de colunas separadas por vírgula a serem copiadas da tabela antiga para a nova.
+ * @param migrationName - Identificador da migração para diagnóstico em caso de erro de chave estrangeira.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso a verificação `PRAGMA foreign_key_check` detecte inconsistência referencial após a recriação.
+ */
 function recriarTabelaAgendamentos(colunas: string, migrationName: string) {
   const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='agendamentos'").get() as
     | { seq: number }
@@ -325,6 +426,7 @@ function recriarTabelaAgendamentos(colunas: string, migrationName: string) {
     }
   }
 
+  // Valida integridade referencial de todas as tabelas dependentes do agendamento antes do COMMIT.
   for (const table of ['agendamentos', 'avaliacoes', 'agendamento_fotos', 'agendamento_itens']) {
     if (db.prepare(`PRAGMA foreign_key_check(${table})`).all().length) {
       throw new Error(`Migração ${migrationName}: chave estrangeira inválida em ${table}.`);
@@ -332,6 +434,14 @@ function recriarTabelaAgendamentos(colunas: string, migrationName: string) {
   }
 }
 
+/**
+ * Executa a migração `fluxo_atendimento_os`, atualizando a tabela `agendamentos` para suportar
+ * o status `'em_andamento'`, numeração sequencial de Ordem de Serviço (`numero_os`) por oficina
+ * e campos de registro técnico (`defeito_reclamado`, `descricao_servicos`, `iniciado_em`, `concluido_em`).
+ *
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha ao recriar a tabela `agendamentos` ou criar o índice único de OS.
+ */
 function migrateAppointmentWorkflow() {
   const migrationName = 'fluxo_atendimento_os';
   if (!db.prepare('SELECT nome FROM migracoes WHERE nome=?').get(migrationName)) {
@@ -361,9 +471,14 @@ function migrateAppointmentWorkflow() {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_numero_os ON agendamentos(oficina_id, numero_os)');
 }
 
-// Agendamentos cancelados ou recusados liberam o horário: a unicidade passa a valer só
-// para os demais status. Bancos criados antes desta migração têm UNIQUE(oficina_id, data_hora)
-// declarada na tabela, que só sai recriando a tabela (todos os dados são copiados).
+/**
+ * Executa a migração `horario_unico_so_ativos`, removendo a restrição legada `UNIQUE(oficina_id, data_hora)`
+ * da definição da tabela `agendamentos` e substituindo-a pelo índice único parcial `idx_agendamentos_horario_ativo`.
+ * Permite que horários de agendamentos `'cancelado'` ou `'recusado'` fiquem livres para novos agendamentos na oficina.
+ *
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso a reconstrução da tabela ou criação do índice parcial falhe.
+ */
 function migrateHorarioUnicoSoParaAtivos() {
   const migrationName = 'horario_unico_so_ativos';
   const sqlIndiceHorario = `CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_horario_ativo
@@ -400,6 +515,14 @@ function migrateHorarioUnicoSoParaAtivos() {
   db.exec(sqlIndiceHorario);
 }
 
+/**
+ * Executa a migração `servicos_proprios_por_oficina`, desvinculando as ofertas de `oficina_servicos`
+ * de registros compartilhados em `catalogo_servicos`. Clona cada entrada do catálogo para que cada oficina
+ * possa editar nome, categoria e descrição de seus próprios serviços sem afetar outras oficinas.
+ *
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha durante a duplicação dos serviços na transação.
+ */
 function migrateServicesToWorkshops() {
   const migrationName = 'servicos_proprios_por_oficina';
   if (db.prepare('SELECT nome FROM migracoes WHERE nome=?').get(migrationName)) return;
@@ -424,6 +547,7 @@ function migrateServicesToWorkshops() {
     );
     const updateOffering = db.prepare('UPDATE oficina_servicos SET servico_id=? WHERE id=?');
 
+    // Cria um registro exclusivo em catalogo_servicos para cada vínculo oficina-serviço existente.
     for (const offering of offerings) {
       const service = insertService.run(offering.nome, offering.categoria, offering.descricao, offering.ativo);
       updateOffering.run(service.lastInsertRowid, offering.id);
@@ -435,6 +559,14 @@ function migrateServicesToWorkshops() {
   transaction();
 }
 
+/**
+ * Popula o banco de dados recém-criado com dados iniciais de demonstração da TechMotors:
+ * conta de administrador, clientes com veículos (carros e motos), catálogo base de serviços automotivos,
+ * oficinas aprovadas e pendentes no DF, grade de disponibilidade, agendamentos e avaliações.
+ *
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha de inserção dentro da transação de seed.
+ */
 function seedDatabase() {
   const hash = bcrypt.hashSync('Senha@123', 10);
 

@@ -17,6 +17,13 @@ export const TRANSICOES_ATENDIMENTO: Record<AcaoAtendimento, TransicaoAtendiment
   cancelar: { de: ['confirmado', 'em_andamento'], para: 'cancelado' },
 };
 
+/**
+ * Busca a regra de transição de status correspondente a uma ação de atendimento acionada pela oficina
+ * no quadro Kanban (`confirmar`, `recusar`, `iniciar`, `concluir` ou `cancelar`).
+ *
+ * @param acao Nome da ação recebida na requisição de atualização de status do agendamento.
+ * @returns Objeto `TransicaoAtendimento` com os status de origem permitidos e o status de destino, ou `null` se a ação for inválida.
+ */
 export function obterTransicaoAtendimento(acao: unknown): TransicaoAtendimento | null {
   if (typeof acao !== 'string' || !Object.prototype.hasOwnProperty.call(TRANSICOES_ATENDIMENTO, acao)) return null;
   return TRANSICOES_ATENDIMENTO[acao as AcaoAtendimento];
@@ -37,10 +44,24 @@ export interface ItemAtendimento {
   valor_unitario: number | null;
 }
 
+/**
+ * Converte um valor decimal monetário ou quantitativo para inteiro em centavos (duas casas decimais),
+ * evitando imprecisões de aritmética de ponto flutuante IEEE 754.
+ *
+ * @param valor Número decimal a ser convertido.
+ * @returns Valor multiplicado por 100 e arredondado para o inteiro mais próximo.
+ */
 function centavos(valor: number): number {
   return Math.round(valor * 100);
 }
 
+/**
+ * Valida e normaliza os dados de um item lançado na Ordem de Serviço (peça instalada, peça retirada,
+ * produto aplicado ou mão de obra) durante o atendimento do veículo na oficina.
+ *
+ * @param body Payload recebido da requisição contendo `tipo`, `codigo`, `descricao`, `quantidade`, `unidade` e `valor_unitario`.
+ * @returns Objeto contendo `{ dados: ItemAtendimento }` validados ou `{ error: string }` com a mensagem de validação.
+ */
 export function validarItemAtendimento(body: any): { error: string } | { dados: ItemAtendimento } {
   const { tipo, codigo, descricao, quantidade, unidade, valor_unitario } = body || {};
   if (!TIPOS_ITEM_ATENDIMENTO.includes(tipo)) return { error: 'Tipo de item inválido.' };
@@ -77,6 +98,14 @@ export function validarItemAtendimento(body: any): { error: string } | { dados: 
   };
 }
 
+/**
+ * Valida um campo textual livre do registro técnico da Ordem de Serviço, garantindo que seja string
+ * e respeite o limite máximo de caracteres (`LIMITE_TEXTO_REGISTRO`).
+ *
+ * @param valor Conteúdo bruto enviado para o campo de texto.
+ * @param rotulo Nome amigável do campo para compor a mensagem de erro em caso de falha.
+ * @returns Objeto `{ texto: string | null }` normalizado ou `{ error: string }` se inválido.
+ */
 function validarTextoRegistro(valor: unknown, rotulo: string): { error: string } | { texto: string | null } {
   if (valor != null && typeof valor !== 'string') return { error: `Texto inválido no campo ${rotulo}.` };
   const texto = (valor || '').trim();
@@ -86,6 +115,13 @@ function validarTextoRegistro(valor: unknown, rotulo: string): { error: string }
   return { texto: texto || null };
 }
 
+/**
+ * Valida os campos descritivos do diagnóstico técnico da Ordem de Serviço (`defeito_reclamado`
+ * e `descricao_servicos`) preenchidos pela oficina durante o atendimento.
+ *
+ * @param body Corpo da requisição contendo os textos do registro técnico.
+ * @returns Objeto `{ dados }` com os campos higienizados ou `{ error }` caso algum campo exceda o limite ou tipo esperado.
+ */
 export function validarRegistroAtendimento(
   body: any
 ): { error: string } | { dados: { defeito_reclamado: string | null; descricao_servicos: string | null } } {
@@ -102,12 +138,25 @@ interface ItemComValor {
   valor_unitario: number | null;
 }
 
+/**
+ * Calcula o subtotal financeiro de um item da Ordem de Serviço (`quantidade * valor_unitario`),
+ * retornando `null` para peças retiradas do veículo ou itens sem preço unitário definido.
+ *
+ * @param item Item do atendimento contendo tipo, quantidade e valor unitário.
+ * @returns Valor total do item arredondado em duas casas decimais, ou `null` quando não precificável.
+ */
 export function valorTotalItem(item: ItemComValor): number | null {
   if (item.tipo === 'peca_retirada' || item.valor_unitario == null) return null;
   return centavos(item.quantidade * item.valor_unitario) / 100;
 }
 
-// Totais da OS calculados em centavos para não acumular erro de ponto flutuante.
+/**
+ * Consolida os totais financeiros da Ordem de Serviço separando o subtotal de peças/produtos,
+ * o subtotal de mão de obra e o valor geral, somando em centavos para evitar erro de ponto flutuante.
+ *
+ * @param itens Lista de itens lançados no atendimento do agendamento.
+ * @returns Objeto com os totais `pecas_produtos`, `mao_de_obra` e `geral` em reais.
+ */
 export function calcularTotaisAtendimento(itens: ItemComValor[]) {
   let pecasProdutos = 0;
   let maoDeObra = 0;

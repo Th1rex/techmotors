@@ -13,12 +13,17 @@ import { cpfValido, cnpjValido, normalizarCpf, normalizarCnpj } from '../utils/d
 // Regras de autenticação e conta: login, cadastro de cliente/oficina, perfil,
 // foto de perfil e recuperação de senha.
 
-// Fotos de perfil ficam em frontend/uploads (servidas como estáticos).
+/**
+ * Caminho absoluto do diretório onde as fotos de perfil e imagens enviadas pelos usuários
+ * são armazenadas e servidas estaticamente pelo frontend da TechMotors.
+ */
 export const PASTA_UPLOADS = path.join(__dirname, '../../../frontend/uploads');
 if (!fs.existsSync(PASTA_UPLOADS)) fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
 
-// Configuração do transporter de e-mail
-// Para Gmail: ative "Senhas de app" em https://myaccount.google.com/apppasswords
+/**
+ * Transporte SMTP (Gmail) utilizado para envio de e-mails transacionais de recuperação de senha.
+ * Requer credenciais configuradas via variáveis de ambiente (`EMAIL_USER` e `EMAIL_PASS` com Senha de App).
+ */
 const transporter = nodemailer.createTransport({
   service: 'gmail',
   auth: {
@@ -27,9 +32,15 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-// Armazena tokens de reset temporariamente (em produção usaria tabela no DB)
+/**
+ * Armazenamento em memória dos tokens temporários de redefinição de senha,
+ * mapeando o token hexadecimal ao ID do usuário e ao timestamp de expiração (30 minutos).
+ */
 const resetTokens = new Map<string, { userId: number; expires: number }>();
 
+/**
+ * Payload de entrada para cadastro de novos usuários (clientes proprietários de veículos ou oficinas parceiras).
+ */
 export interface DadosCadastro {
   nome?: string;
   email?: string;
@@ -50,6 +61,10 @@ export interface DadosCadastro {
   cep?: string;
 }
 
+/**
+ * Payload de atualização cadastral do perfil do usuário autenticado,
+ * incluindo troca opcional de senha e dados de endereço/geolocalização para oficinas.
+ */
 export interface DadosPerfil {
   nome?: string;
   telefone?: string;
@@ -68,19 +83,37 @@ export interface DadosPerfil {
   longitude?: number;
 }
 
+/**
+ * Payload utilizado na confirmação de redefinição de senha via token enviado por e-mail.
+ */
 export interface DadosRedefinicao {
   token?: string;
   senha?: string;
   senha2?: string;
 }
 
-// Senha forte: mínimo de 8 caracteres, 1 maiúscula, 1 número e 1 caractere especial.
+/**
+ * Valida se uma senha atende à política de segurança da TechMotors:
+ * mínimo de 8 caracteres, ao menos uma letra maiúscula, um dígito numérico e um caractere especial.
+ *
+ * @param s - Senha em texto puro a ser avaliada.
+ * @returns `true` se a senha cumprir todos os critérios de complexidade; caso contrário, `false`.
+ */
 function senhaForte(s: string): boolean {
   return s.length >= 8 && /[A-Z]/.test(s) && /[0-9]/.test(s) && /[^A-Za-z0-9]/.test(s);
 }
 
 // ─── LOGIN E CADASTRO ───────────────────────────────
 
+/**
+ * Autentica um usuário (cliente, oficina ou administrador) na plataforma TechMotors,
+ * verificando credenciais com bcrypt, impedindo acesso de contas bloqueadas e emitindo um token JWT.
+ *
+ * @param email - Endereço de e-mail cadastrado pelo usuário.
+ * @param senha - Senha em texto puro informada no login.
+ * @returns Objeto contendo o token JWT assinado e os dados públicos básicos do usuário autenticado.
+ * @throws {AppError} 400 se faltar e-mail/senha; 401 se credenciais forem inválidas; 403 se conta bloqueada.
+ */
 export async function login(email?: string, senha?: string) {
   if (!email || !senha) throw new AppError(400, 'E-mail e senha são obrigatórios');
 
@@ -113,8 +146,16 @@ export async function login(email?: string, senha?: string) {
   };
 }
 
-// Cria a conta de cliente (com CPF) ou de oficina (com CNPJ, aguardando aprovação do admin).
-// Os erros de validação voltam juntos na lista "errors", que o front exibe.
+/**
+ * Registra uma nova conta de cliente (ativa imediatamente, vinculada a um CPF válido)
+ * ou de oficina mecânica (criada com status `'pendente_aprovacao'` e CNPJ válido, gerando
+ * notificações internas para todos os administradores da TechMotors aprovarem o credenciamento).
+ * Acumula todas as falhas de validação de formulário na propriedade `errors` para exibição conjunta no frontend.
+ *
+ * @param dados - Dados cadastrais do cliente ou da oficina, incluindo credenciais e aceite dos Termos de Uso.
+ * @returns Objeto contendo o token JWT inicial da sessão e o resumo da conta recém-criada.
+ * @throws {AppError} 400 em erros de validação ou e-mail existente; 409/500 se CPF/CNPJ violarem unicidade.
+ */
 export async function cadastrar(dados: DadosCadastro) {
   const {
     nome,
@@ -218,6 +259,14 @@ export async function cadastrar(dados: DadosCadastro) {
 
 // ─── PERFIL E FOTO ──────────────────────────────────
 
+/**
+ * Recupera os dados básicos da conta do usuário e seus atributos complementares
+ * de acordo com o papel na TechMotors (CPF para clientes; dados empresariais, endereço e nota para oficinas).
+ *
+ * @param usuarioId - ID do usuário autenticado.
+ * @returns Objeto contendo `user` (dados gerais da conta) e `extra` (dados específicos do perfil cliente/oficina).
+ * @throws {AppError} 404 caso o usuário não exista no banco de dados.
+ */
 export function buscarPerfil(usuarioId: number) {
   const user = db
     .prepare('SELECT id, nome, email, telefone, tipo, status, foto_url, criado_em FROM usuarios WHERE id=?')
@@ -234,6 +283,13 @@ export function buscarPerfil(usuarioId: number) {
   return { user, extra };
 }
 
+/**
+ * Remove do disco local (`PASTA_UPLOADS`) o arquivo físico da foto de perfil anterior do usuário,
+ * evitando acúmulo de arquivos órfãos quando a foto é substituída ou excluída.
+ *
+ * @param usuarioId - ID do usuário cuja foto atual deve ser removida do sistema de arquivos.
+ * @returns Não retorna valor (`void`).
+ */
 function apagarFotoAtual(usuarioId: number) {
   const old = db.prepare('SELECT foto_url FROM usuarios WHERE id=?').get(usuarioId) as any;
   if (old && old.foto_url) {
@@ -242,7 +298,15 @@ function apagarFotoAtual(usuarioId: number) {
   }
 }
 
-// Registra a foto já gravada pelo upload e apaga a anterior. Retorna a URL pública.
+/**
+ * Vincula ao perfil do usuário o novo arquivo de imagem salvo pelo middleware de upload,
+ * excluindo previamente o arquivo da foto antiga no disco.
+ *
+ * @param usuarioId - ID do usuário autenticado que está atualizando a foto.
+ * @param arquivo - Nome do arquivo gerado no diretório de uploads.
+ * @returns Caminho público relativo (`/uploads/<arquivo>`) para exibição da nova foto no frontend.
+ * @throws {Error} Caso ocorra falha ao remover o arquivo anterior ou atualizar o registro no SQLite.
+ */
 export function atualizarFoto(usuarioId: number, arquivo: string): string {
   const fotoUrl = `/uploads/${arquivo}`;
 
@@ -256,13 +320,29 @@ export function atualizarFoto(usuarioId: number, arquivo: string): string {
   return fotoUrl;
 }
 
+/**
+ * Exclui o arquivo físico da foto de perfil do usuário e limpa a coluna `foto_url` no banco de dados.
+ *
+ * @param usuarioId - ID do usuário autenticado que solicitou a remoção da foto.
+ * @returns Não retorna valor (`void`).
+ * @throws {Error} Caso ocorra falha de I/O ao excluir o arquivo ou falha na atualização SQL.
+ */
 export function removerFoto(usuarioId: number): void {
   apagarFotoAtual(usuarioId);
   db.prepare("UPDATE usuarios SET foto_url=NULL, atualizado_em=datetime('now','localtime') WHERE id=?").run(usuarioId);
 }
 
-// Atualiza nome, telefone, senha (exige a atual) e, para oficina, nome fantasia e endereço.
-// Devolve os dados atualizados e um token novo com o nome atualizado.
+/**
+ * Atualiza os dados cadastrais do usuário (nome, telefone e, opcionalmente, senha mediante validação da senha atual).
+ * Para contas do tipo `'oficina'`, também atualiza nome fantasia, endereço físico e coordenadas geográficas
+ * usadas na busca e mapa de oficinas da TechMotors. Emite um novo token JWT refletindo o nome atualizado.
+ *
+ * @param usuarioId - ID do usuário autenticado.
+ * @param tipo - Papel do usuário na plataforma (`'cliente'`, `'oficina'` ou `'admin'`).
+ * @param dados - Novos dados cadastrais, credenciais para troca de senha e endereço da oficina.
+ * @returns Objeto contendo os dados atualizados do usuário (`user`) e um novo token JWT (`token`).
+ * @throws {AppError} 400 se o nome for inválido, a senha atual não conferir ou a nova senha for fraca.
+ */
 export async function atualizarPerfil(usuarioId: number, tipo: string, dados: DadosPerfil) {
   const { nome, telefone, senha_atual, senha_nova, senha_nova2 } = dados;
 
@@ -329,7 +409,16 @@ export async function atualizarPerfil(usuarioId: number, tipo: string, dados: Da
 
 // ─── RECUPERAÇÃO DE SENHA ───────────────────────────
 
-// Gera um token válido por 30 minutos e envia o link por e-mail. Não revela se o e-mail existe.
+/**
+ * Inicia o fluxo de recuperação de senha gerando um token criptográfico aleatório com validade de 30 minutos
+ * e enviando o link de redefinição via SMTP (Nodemailer) para o e-mail do usuário.
+ * Por segurança contra enumeração de contas, conclui silenciosamente sem erro quando o e-mail não está cadastrado;
+ * em caso de falha no servidor SMTP, registra o link no console do servidor para viabilizar testes locais.
+ *
+ * @param email - Endereço de e-mail informado na tela de recuperação de senha.
+ * @returns Promise resolvida (`void`) após o processamento ou tentativa de envio do e-mail.
+ * @throws {AppError} 400 caso o parâmetro `email` não seja fornecido.
+ */
 export async function solicitarRedefinicaoSenha(email?: string): Promise<void> {
   if (!email) throw new AppError(400, 'E-mail é obrigatório.');
 
@@ -376,6 +465,14 @@ export async function solicitarRedefinicaoSenha(email?: string): Promise<void> {
   }
 }
 
+/**
+ * Conclui a redefinição de senha validando o token temporário, verificando a complexidade da nova senha,
+ * gravando o novo hash bcrypt no banco e invalidando o token imediatamente para impedir reutilização.
+ *
+ * @param dados - Objeto contendo o token de recuperação, a nova senha e sua confirmação.
+ * @returns Promise resolvida (`void`) após atualizar a senha e descartar o token.
+ * @throws {AppError} 400 se o token for inválido/expirado, campos estiverem incompletos ou a senha for fraca.
+ */
 export async function redefinirSenha(dados: DadosRedefinicao): Promise<void> {
   const { token, senha, senha2 } = dados;
 
@@ -404,6 +501,12 @@ export async function redefinirSenha(dados: DadosRedefinicao): Promise<void> {
   resetTokens.delete(token);
 }
 
+/**
+ * Verifica se um token de recuperação de senha existe em memória e ainda está dentro da janela de 30 minutos.
+ *
+ * @param token - Token hexadecimal recebido na URL de redefinição de senha.
+ * @returns `true` se o token existir e não estiver expirado; caso contrário, `false`.
+ */
 export function tokenDeRedefinicaoValido(token: string): boolean {
   const data = resetTokens.get(token);
   return !!data && Date.now() <= data.expires;

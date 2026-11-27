@@ -1,5 +1,14 @@
 // Admin Pages — Enhanced v2.0
 
+/**
+ * Renderiza o Dashboard Administrativo com os indicadores gerais da plataforma (totais de clientes,
+ * oficinas, aprovações pendentes, agendamentos, taxa de conclusão e receita estimada), evolução mensal,
+ * top oficinas, agendamentos recentes e botão de exportação de métricas em CSV.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal onde o painel será renderizado.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta a `/admin/dashboard` falhe.
+ */
 async function renderAdminDashboard(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/admin/dashboard');
@@ -80,6 +89,14 @@ async function renderAdminDashboard(el) {
 }
 
 // ─── APROVAÇÕES ─────────────────────────────────────
+/**
+ * Renderiza a fila de oficinas mecânicas recém-cadastradas que aguardam aprovação ou rejeição
+ * pelo administrador para poderem operar na plataforma.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a listagem `/admin/pendentes` falhe.
+ */
 async function renderAdminPendentes(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/admin/pendentes');
@@ -111,6 +128,13 @@ async function renderAdminPendentes(el) {
   el.innerHTML = `<h3 class="mb-4"><i class="bi bi-hourglass-split text-tm-primary"></i> Aprovações (${data.pendentes.length})</h3>${html}`;
 }
 
+/**
+ * Solicita confirmação e envia requisição para aprovar o cadastro de uma oficina mecânica pendente,
+ * recarregando a lista de aprovações em seguida.
+ *
+ * @param {number} id Identificador de usuário (`usuario_id`) da oficina a ser aprovada.
+ * @returns {Promise<void>}
+ */
 async function aprovarOficina(id) {
   if (!confirm('Aprovar esta oficina?')) return;
   try {
@@ -120,6 +144,13 @@ async function aprovarOficina(id) {
   } catch (err) { showToast(err.error || 'Erro', 'error'); }
 }
 
+/**
+ * Solicita o motivo via prompt e envia requisição para rejeitar o cadastro de uma oficina pendente,
+ * atualizando a lista de pendências.
+ *
+ * @param {number} id Identificador de usuário (`usuario_id`) da oficina a ser rejeitada.
+ * @returns {Promise<void>}
+ */
 async function rejeitarOficina(id) {
   const motivo = prompt('Motivo da rejeição:');
   if (motivo === null) return;
@@ -131,6 +162,15 @@ async function rejeitarOficina(id) {
 }
 
 // ─── OFICINA DETALHES ───────────────────────────────
+/**
+ * Renderiza a tela administrativa com os detalhes cadastrais, responsável, endereço, avaliações
+ * e catálogo de serviços de uma oficina específica, permitindo aprová-la ou rejeitá-la quando pendente.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @param {URLSearchParams} params Parâmetros da rota contendo `id` (`usuario_id` da oficina).
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a oficina não seja encontrada (404).
+ */
 async function renderAdminOficina(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const id = params.get('id');
@@ -184,6 +224,15 @@ async function renderAdminOficina(el, params) {
 }
 
 // ─── USUÁRIOS (com busca) ───────────────────────────
+/**
+ * Renderiza a tela de gestão de usuários da plataforma com abas de filtro por tipo (`Todos`, `Clientes`, `Oficinas`),
+ * busca textual por nome/e-mail e seletor rápido para ativar, inativar ou bloquear contas.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @param {URLSearchParams} params Parâmetros de filtro opcionais (`tipo`, `busca`, `status`).
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a listagem `/admin/usuarios` falhe.
+ */
 async function renderAdminUsuarios(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const tipoFiltro = (params && params.get('tipo')) || '';
@@ -239,6 +288,14 @@ async function renderAdminUsuarios(el, params) {
   });
 }
 
+/**
+ * Atualiza o status de acesso de um usuário (`ativo`, `inativo` ou `bloqueado`) a partir do seletor
+ * administrativo na tabela ou na ficha de detalhes do usuário.
+ *
+ * @param {number} id Identificador do usuário a ser alterado.
+ * @param {string} status Novo status selecionado.
+ * @returns {Promise<void>}
+ */
 async function alterarStatusUsuario(id, status) {
   try {
     await api(`/admin/usuarios/${id}/status`, { method: 'PUT', body: { status } });
@@ -247,6 +304,15 @@ async function alterarStatusUsuario(id, status) {
 }
 
 // ─── DETALHE DO USUÁRIO ─────────────────────────────
+/**
+ * Renderiza a ficha detalhada de um usuário específico no painel administrativo, exibindo CPF, veículos,
+ * agendamentos e avaliações realizadas (para clientes) ou dados empresariais, serviços e atendimentos (para oficinas).
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @param {URLSearchParams} params Parâmetros da rota contendo `id` do usuário.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso o usuário não exista (404).
+ */
 async function renderAdminUsuarioDetalhe(el, params) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const id = params.get('id');
@@ -323,6 +389,14 @@ async function renderAdminUsuarioDetalhe(el, params) {
 }
 
 // ─── RANKING DE OFICINAS ────────────────────────────
+/**
+ * Renderiza o comparativo de desempenho das oficinas aprovadas na plataforma em duas tabelas:
+ * classificação por nota média de avaliação e classificação por volume de agendamentos/receita.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta `/admin/ranking` falhe.
+ */
 async function renderAdminRanking(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/admin/ranking');
@@ -374,6 +448,14 @@ async function renderAdminRanking(el) {
 }
 
 // ─── MODERAÇÃO DE AVALIAÇÕES ────────────────────────
+/**
+ * Renderiza o painel administrativo de moderação de avaliações, listando notas e comentários
+ * enviados por clientes e permitindo ocultar avaliações inadequadas ou restaurá-las.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ * @throws {Error|Object} Propaga erro caso a consulta `/admin/avaliacoes` falhe.
+ */
 async function renderAdminAvaliacoes(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/admin/avaliacoes');
@@ -410,6 +492,13 @@ async function renderAdminAvaliacoes(el) {
     ${avalsHtml || '<div class="empty-state"><i class="bi bi-chat-square-text"></i><p>Nenhuma avaliação</p></div>'}`;
 }
 
+/**
+ * Solicita confirmação e oculta uma avaliação da exibição pública da oficina,
+ * recarregando a lista de moderação após o recálculo da nota média no backend.
+ *
+ * @param {number} id Identificador da avaliação a ser ocultada.
+ * @returns {Promise<void>}
+ */
 async function ocultarAvaliacao(id) {
   if (!confirm('Ocultar esta avaliação? Ela não aparecerá mais para os clientes.')) return;
   try {
@@ -419,6 +508,12 @@ async function ocultarAvaliacao(id) {
   } catch (err) { showToast(err.error || 'Erro', 'error'); }
 }
 
+/**
+ * Restaura a visibilidade pública de uma avaliação previamente ocultada e atualiza a tela de moderação.
+ *
+ * @param {number} id Identificador da avaliação a ser restaurada.
+ * @returns {Promise<void>}
+ */
 async function restaurarAvaliacao(id) {
   try {
     await api(`/admin/avaliacoes/${id}/restaurar`, { method: 'POST', body: {} });
@@ -428,6 +523,13 @@ async function restaurarAvaliacao(id) {
 }
 
 // ─── NOTIFICAÇÕES DO ADMIN ──────────────────────────
+/**
+ * Renderiza a central de notificações do administrador (como alertas de cadastro de novas oficinas)
+ * e marca automaticamente as notificações pendentes como lidas ao abrir a página.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @returns {Promise<void>}
+ */
 async function renderAdminNotificacoes(el) {
   el.innerHTML = '<div class="loading">Carregando notificações...</div>';
 

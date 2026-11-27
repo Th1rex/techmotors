@@ -6,6 +6,11 @@
 // Geolocalização
 let userLocation = { lat: null, lng: null };
 
+/**
+ * Obtém a posição geográfica atual do cliente via Geolocation API do navegador para priorizar oficinas próximas.
+ *
+ * @returns {Promise<{lat: number|null, lng: number|null}|null>} Coordenadas capturadas do usuário ou `null` caso indisponível/negado.
+ */
 function obterLocalizacao() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) { resolve(null); return; }
@@ -17,13 +22,29 @@ function obterLocalizacao() {
   });
 }
 
+/**
+ * Calcula a distância linear em quilômetros entre as coordenadas do cliente e da oficina utilizando a fórmula de Haversine.
+ *
+ * @param {number|null} lat1 - Latitude de origem (cliente).
+ * @param {number|null} lng1 - Longitude de origem (cliente).
+ * @param {number|null} lat2 - Latitude de destino (oficina).
+ * @param {number|null} lng2 - Longitude de destino (oficina).
+ * @returns {number|null} Distância calculada em quilômetros ou `null` se alguma coordenada estiver ausente.
+ */
 function calcularDistanciaKm(lat1, lng1, lat2, lng2) {
   if (!lat1 || !lng1 || !lat2 || !lng2) return null;
+  // Fórmula de Haversine considerando o raio médio da Terra (6371 km)
   const R = 6371, dLat = (lat2-lat1)*Math.PI/180, dLng = (lng2-lng1)*Math.PI/180;
   const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
 }
 
+/**
+ * Formata a distância em quilômetros ou metros em uma badge HTML para exibição nos cards de oficina.
+ *
+ * @param {number|null} km - Distância em quilômetros.
+ * @returns {string} Marcação HTML da tag de distância ou string vazia se nula.
+ */
 function fmtDistancia(km) {
   if (km === null) return '';
   if (km < 1) return `<span class="dist-tag"><i class="bi bi-geo-alt-fill"></i>${Math.round(km*1000)}m</span>`;
@@ -31,6 +52,12 @@ function fmtDistancia(km) {
 }
 
 // Ícones por categoria
+/**
+ * Resolve a classe de ícone do Bootstrap Icons correspondente à categoria de serviço automotivo.
+ *
+ * @param {string} cat - Nome da categoria de serviço automotivo.
+ * @returns {string} Classe CSS do ícone Bootstrap Icons.
+ */
 function catIcon(cat) {
   const icons = {
     'Scanner / Diagnóstico': 'bi-tools', 'Diagnóstico': 'bi-tools', 'Manutenção Preventiva': 'bi-wrench', 'Suspensão': 'bi-arrows-expand',
@@ -40,6 +67,13 @@ function catIcon(cat) {
   return icons[cat] || 'bi-tools';
 }
 
+/**
+ * Normaliza e filtra a lista de categorias vindas da API para exibição na vitrine do cliente,
+ * unificando categorias de diagnóstico sob "Scanner / Diagnóstico".
+ *
+ * @param {Array<{categoria: string}>} categorias - Lista bruta de objetos de categoria retornada pelo backend.
+ * @returns {Array<string>} Lista de nomes de categorias únicos prontos para exibição.
+ */
 function categoriasParaExibicao(categorias) {
   const categoriasVisiveis = categorias
     .map(c => c.categoria)
@@ -49,6 +83,14 @@ function categoriasParaExibicao(categorias) {
 }
 
 // ─── HOME ───────────────────────────────────────────
+/**
+ * Renderiza a página inicial (Home) do cliente com busca rápida, atalhos de categorias de serviço
+ * e vitrine de oficinas próximas (quando GPS ativo) ou em destaque.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a chamada à API `/cliente/home` falhe.
+ */
 async function renderClienteHome(el) {
   el.innerHTML = '<div class="loading">Preparando sua experiência...</div>';
   await obterLocalizacao();
@@ -123,6 +165,15 @@ async function renderClienteHome(el) {
 }
 
 // ─── BUSCA ──────────────────────────────────────────
+/**
+ * Renderiza a tela de busca avançada de oficinas com filtros combinados por termo livre,
+ * categoria de serviço, cidade e ordenação geográfica por proximidade.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {URLSearchParams} params - Parâmetros da URL (`q`, `categoria`, `cidade`).
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta à API `/cliente/busca` falhe.
+ */
 async function renderClienteBusca(el, params) {
   el.innerHTML = '<div class="loading">Buscando oficinas...</div>';
   const q = params.get('q') || '', categoria = params.get('categoria') || '', cidade = params.get('cidade') || '';
@@ -186,6 +237,15 @@ async function renderClienteBusca(el, params) {
 }
 
 // ─── DETALHES DA OFICINA ────────────────────────────
+/**
+ * Renderiza o perfil público da oficina para o cliente, exibindo catálogo de serviços,
+ * horários de funcionamento, mapa interativo, controle de favorito e modal de avaliações.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {URLSearchParams} params - Parâmetros de rota contendo `id` da oficina.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a busca dos dados da oficina (`/cliente/oficina/:id`) falhe.
+ */
 async function renderClienteOficina(el, params) {
   el.innerHTML = '<div class="loading">Carregando detalhes...</div>';
   const id = params.get('id');
@@ -326,6 +386,12 @@ async function renderClienteOficina(el, params) {
     </div>`;
 
   // Event: clicar nas estrelas ou botão "Ver todas" abre modal com todas as avaliações
+  /**
+   * Abre o modal de avaliações e carrega do backend o histórico completo de feedbacks da oficina.
+   *
+   * @returns {Promise<void>}
+   * @throws {Error} Tratado internamente exibindo alerta visual caso `/cliente/oficina/:id/avaliacoes` falhe.
+   */
   async function abrirAvaliacoes() {
     const modal = new bootstrap.Modal(document.getElementById('modal-avaliacoes'));
     modal.show();
@@ -396,8 +462,18 @@ async function renderClienteOficina(el, params) {
 }
 
 // ─── AGENDAMENTO WIZARD ─────────────────────────────
+// Estado compartilhado entre as 4 etapas do wizard de agendamento (Serviço -> Agenda -> Veículo -> Confirmação)
 let agendaState = { oficina_id: null, servico_ids: [], data: '', hora: '', veiculo_id: null };
 
+/**
+ * Controlador principal do wizard de agendamento em 4 passos do cliente.
+ * Gerencia o cabeçalho de progresso e delega a renderização para a etapa ativa.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde o wizard será renderizado.
+ * @param {URLSearchParams} params - Parâmetros da URL contendo `oficina_id` e `passo` (1 a 4).
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a consulta aos dados da oficina (`/cliente/oficina/:id`) falhe.
+ */
 async function renderClienteAgendar(el, params) {
   const oficina_id = params.get('oficina_id') || agendaState.oficina_id;
   const passo = parseInt(params.get('passo') || '1');
@@ -427,6 +503,13 @@ async function renderClienteAgendar(el, params) {
     ${content}`;
 }
 
+/**
+ * Renderiza o Passo 1 do wizard de agendamento: seleção múltipla de serviços oferecidos pela oficina.
+ *
+ * @param {string|number} oficina_id - Identificador da oficina escolhida.
+ * @param {Array<Object>} servicos - Lista de serviços disponíveis na oficina com preço e duração.
+ * @returns {Promise<string>} HTML do passo 1 do wizard.
+ */
 async function renderAgendarPasso1(oficina_id, servicos) {
   const html = servicos.map(s => {
     let preco = s.preco_modalidade==='fixo' ? fmtMoney(s.preco) : s.preco_modalidade==='a_partir_de' ? 'A partir de '+fmtMoney(s.preco) : 'Sob orçamento';
@@ -466,8 +549,17 @@ async function renderAgendarPasso1(oficina_id, servicos) {
     </div>`;
 }
 
+/**
+ * Renderiza o Passo 2 do wizard de agendamento: escolha da data e consulta de slots de horários livres na oficina.
+ * Redireciona de volta ao Passo 1 caso nenhum serviço tenha sido selecionado no estado `agendaState`.
+ *
+ * @param {string|number} oficina_id - Identificador da oficina escolhida.
+ * @returns {Promise<string>} HTML do passo 2 do wizard.
+ * @throws {Error} Erro caso a consulta de disponibilidade (`/cliente/horarios`) falhe.
+ */
 async function renderAgendarPasso2(oficina_id) {
   if (!agendaState.servico_ids.length) { navegarPara('cliente-agendar', { oficina_id, passo:'1' }); return ''; }
+  // Define o dia seguinte como data padrão inicial caso o cliente ainda não tenha escolhido uma data
   const dataSel = agendaState.data || new Date(Date.now()+86400000).toISOString().split('T')[0];
   const slotsData = await api(`/cliente/horarios?oficina_id=${oficina_id}&data=${dataSel}&duracao=60`);
 
@@ -511,6 +603,13 @@ async function renderAgendarPasso2(oficina_id) {
     </div>`;
 }
 
+/**
+ * Renderiza o Passo 3 do wizard de agendamento: seleção do veículo do cliente que receberá o atendimento.
+ *
+ * @param {string|number} oficina_id - Identificador da oficina escolhida.
+ * @returns {Promise<string>} HTML do passo 3 do wizard ou estado vazio solicitando cadastro de veículo.
+ * @throws {Error} Erro caso a listagem de veículos (`/cliente/veiculos`) falhe.
+ */
 async function renderAgendarPasso3(oficina_id) {
   const vData = await api('/cliente/veiculos');
   if (!vData.veiculos.length) {
@@ -558,6 +657,15 @@ async function renderAgendarPasso3(oficina_id) {
     </div>`;
 }
 
+/**
+ * Renderiza o Passo 4 do wizard de agendamento: resumo de revisão (oficina, data/hora, veículo e forma de pagamento)
+ * e submissão final da solicitação de agendamento para a oficina.
+ *
+ * @param {string|number} oficina_id - Identificador da oficina escolhida.
+ * @param {Object} oficina - Dados cadastrais da oficina para exibição no resumo.
+ * @returns {Promise<string>} HTML do passo 4 do wizard.
+ * @throws {Error} Erro caso a busca de veículos ou o envio da solicitação (`POST /cliente/agendar`) falhe.
+ */
 async function renderAgendarPasso4(oficina_id, oficina) {
   const vData = await api('/cliente/veiculos');
   const v = vData.veiculos.find(x => x.id === agendaState.veiculo_id);
@@ -569,6 +677,7 @@ async function renderAgendarPasso4(oficina_id, oficina) {
       btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Enviando...';
       try {
         await api('/cliente/agendar', { method:'POST', body:{ oficina_id:parseInt(oficina_id), servico_ids:agendaState.servico_ids, data:agendaState.data, hora:agendaState.hora, veiculo_id:agendaState.veiculo_id }});
+        // Limpa o estado do wizard após confirmar a solicitação com sucesso
         agendaState = { oficina_id:null, servico_ids:[], data:'', hora:'', veiculo_id:null };
         showToast('Agendamento solicitado com sucesso!', 'success');
         navegarPara('cliente-agendamentos');
@@ -608,6 +717,14 @@ async function renderAgendarPasso4(oficina_id, oficina) {
 }
 
 // ─── MEUS AGENDAMENTOS ──────────────────────────────
+/**
+ * Renderiza a listagem de agendamentos do cliente ordenada por prioridade operacional de status
+ * (`em_andamento`, `confirmado`, `solicitado`, `concluido`, `cancelado`, `recusado`), permitindo cancelar, avaliar ou emitir recibo.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a requisição à API `/cliente/agendamentos` falhe.
+ */
 async function renderClienteAgendamentos(el) {
   el.innerHTML = '<div class="loading">Carregando agendamentos...</div>';
   const data = await api('/cliente/agendamentos');
@@ -659,6 +776,13 @@ async function renderClienteAgendamentos(el) {
   el.innerHTML = `<h5 class="fw-bold mb-4">Meus Agendamentos</h5>${html}`;
 }
 
+/**
+ * Cancela um agendamento solicitado ou confirmado pelo cliente após confirmação em caixa de diálogo.
+ *
+ * @param {number} id - Identificador do agendamento a ser cancelado.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a chamada `POST /cliente/cancelar/:id` falhe.
+ */
 async function cancelarAgendamento(id) {
   if (!confirm('Deseja cancelar este agendamento?')) return;
   try {
@@ -676,6 +800,12 @@ const marcasPopulares = {
   moto: ['Honda','Yamaha','Suzuki','Kawasaki','BMW','Ducati','Triumph','Harley-Davidson']
 };
 
+/**
+ * Valida e normaliza placas veiculares brasileiras nos padrões antigo (ABC-1234) e Mercosul (ABC1D23).
+ *
+ * @param {string} placa - Placa informada pelo usuário no formulário.
+ * @returns {{valida: boolean, formato: ('antiga'|'mercosul'|null), normalizada: string}} Resultado da validação e placa padronizada.
+ */
 function validarPlaca(placa) {
   // Remove espaços e hífens para normalizar
   const p = placa.replace(/[\s-]/g, '').toUpperCase();
@@ -689,6 +819,15 @@ function validarPlaca(placa) {
   return { valida: false, formato: null, normalizada: placa };
 }
 
+/**
+ * Renderiza a tela de gerenciamento da frota de veículos do cliente, incluindo listagem,
+ * validação em tempo real de placa e formulário de cadastro ou edição.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {Object|null} [veiculoEdicao=null] - Objeto do veículo caso o formulário seja aberto em modo de edição.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a busca ou gravação na API `/cliente/veiculos` falhe.
+ */
 async function renderClienteVeiculos(el, veiculoEdicao = null) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/cliente/veiculos');
@@ -810,6 +949,11 @@ async function renderClienteVeiculos(el, veiculoEdicao = null) {
   });
 
   // Atualiza lista de marcas quando tipo muda
+  /**
+   * Atualiza as opções do `<datalist>` de marcas populares conforme o tipo de veículo selecionado (carro ou moto).
+   *
+   * @returns {void}
+   */
   function atualizarMarcas() {
     const tipo = document.getElementById('v-tipo').value;
     const datalist = document.getElementById('lista-marcas');
@@ -864,6 +1008,13 @@ async function renderClienteVeiculos(el, veiculoEdicao = null) {
   });
 }
 
+/**
+ * Remove um veículo da conta do cliente caso não possua vínculos ativos impeditivos.
+ *
+ * @param {number} id - Identificador do veículo a ser excluído.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro (como HTTP 409 em caso de agendamentos vinculados) ao chamar `DELETE /cliente/veiculos/:id`.
+ */
 async function excluirVeiculo(id) {
   if (!confirm('Remover este veículo?')) return;
   try {
@@ -876,6 +1027,15 @@ async function excluirVeiculo(id) {
 }
 
 // ─── AVALIAR ────────────────────────────────────────
+/**
+ * Renderiza o formulário de avaliação pós-atendimento (1 a 5 estrelas e comentário opcional)
+ * vinculado a um agendamento concluído.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {URLSearchParams} params - Parâmetros da URL contendo `id` do agendamento concluído.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso o envio da avaliação (`POST /cliente/avaliar`) falhe.
+ */
 async function renderClienteAvaliar(el, params) {
   const id = params.get('id');
   el.innerHTML = `
@@ -919,6 +1079,14 @@ async function renderClienteAvaliar(el, params) {
 
 
 // ─── HISTÓRICO DE SERVIÇOS ──────────────────────────
+/**
+ * Renderiza a linha do tempo de serviços concluídos nos veículos do cliente,
+ * permitindo filtragem por veículo e acesso direto ao comprovante de cada atendimento.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente caso as chamadas `/cliente/veiculos` ou `/cliente/historico` falhem.
+ */
 async function renderClienteHistorico(el) {
   el.innerHTML = '<div class="loading">Carregando histórico...</div>';
 
@@ -993,6 +1161,13 @@ async function renderClienteHistorico(el) {
 }
 
 // ─── FAVORITOS ──────────────────────────────────────
+/**
+ * Renderiza a grade de oficinas favoritadas pelo cliente com cálculo de distância e atalho para agendamento.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente caso a chamada `/cliente/favoritos` falhe.
+ */
 async function renderClienteFavoritos(el) {
   el.innerHTML = '<div class="loading">Carregando favoritos...</div>';
 
@@ -1040,6 +1215,14 @@ async function renderClienteFavoritos(el) {
   }
 }
 
+/**
+ * Remove uma oficina da lista de favoritos do cliente e exclui seu card do DOM.
+ *
+ * @param {number} oficinaId - Identificador da oficina a desfavoritar.
+ * @param {HTMLButtonElement} btn - Botão acionado para remoção do card ancestral no DOM.
+ * @returns {Promise<void>}
+ * @throws {Error} Erro caso a requisição `DELETE /cliente/favoritos/:oficinaId` falhe.
+ */
 async function removerFavorito(oficinaId, btn) {
   try {
     await api(`/cliente/favoritos/${oficinaId}`, { method: 'DELETE' });
@@ -1049,6 +1232,14 @@ async function removerFavorito(oficinaId, btn) {
 }
 
 // ─── NOTIFICAÇÕES ───────────────────────────────────
+/**
+ * Renderiza a central de notificações do cliente sobre mudanças de status nos agendamentos
+ * e marca automaticamente as mensagens pendentes como lidas.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente caso a chamada `/cliente/notificacoes` falhe.
+ */
 async function renderClienteNotificacoes(el) {
   el.innerHTML = '<div class="loading">Carregando notificações...</div>';
 
@@ -1110,6 +1301,12 @@ async function renderClienteNotificacoes(el) {
   }
 }
 
+/**
+ * Calcula e formata o tempo decorrido desde uma data/hora em texto amigável ("Agora", "X min", "Xh", "Xd").
+ *
+ * @param {string} dateStr - Data/hora ISO-8601 de criação do registro.
+ * @returns {string} Representação relativa do tempo decorrido ou data formatada em `pt-BR`.
+ */
 function timeAgo(dateStr) {
   const now = new Date();
   const date = new Date(dateStr);
@@ -1122,6 +1319,14 @@ function timeAgo(dateStr) {
 }
 
 // ─── COMPROVANTE / RECIBO ───────────────────────────
+/**
+ * Renderiza o comprovante detalhado de um agendamento/serviço para conferência e impressão pelo cliente.
+ *
+ * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
+ * @param {URLSearchParams} params - Parâmetros de rota contendo `id` do agendamento.
+ * @returns {Promise<void>}
+ * @throws {Error} Tratado internamente caso a consulta a `/cliente/comprovante/:id` falhe.
+ */
 async function renderClienteComprovante(el, params) {
   el.innerHTML = '<div class="loading">Gerando comprovante...</div>';
 
@@ -1221,6 +1426,11 @@ async function renderClienteComprovante(el, params) {
   }
 }
 
+/**
+ * Abre uma janela temporária formatada com Bootstrap para impressão direta do comprovante de agendamento.
+ *
+ * @returns {void}
+ */
 function imprimirComprovante() {
   const card = document.getElementById('comprovante-card');
   const win = window.open('', '_blank');

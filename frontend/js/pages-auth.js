@@ -1,5 +1,13 @@
 // Login & Cadastro Pages
 
+/**
+ * Renderiza a tela de autenticação (Login) do TechMotors, gerenciando a submissão das credenciais,
+ * bloqueio contra cliques duplicados, persistência do token JWT e redirecionamento automático
+ * conforme o perfil do usuário (`cliente`, `oficina` ou `admin`).
+ *
+ * @param {HTMLElement} el Elemento contêiner principal (`#app-content`) onde o formulário será renderizado.
+ * @returns {void}
+ */
 function renderLogin(el) {
   el.innerHTML = `
     <div class="row justify-content-center">
@@ -67,6 +75,15 @@ function renderLogin(el) {
   });
 }
 
+/**
+ * Renderiza o formulário unificado de criação de conta para Pessoa Física (`cliente`, com validação de CPF)
+ * ou Pessoa Jurídica (`oficina`, com validação de CNPJ e endereço comercial), aplicando máscaras em tempo real
+ * e validando os requisitos de senha e aceite da LGPD antes de enviar à API.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal onde a tela será injetada.
+ * @param {URLSearchParams} params Parâmetros da URL contendo opcionalmente `tipo` (`'cliente'` ou `'oficina'`).
+ * @returns {void}
+ */
 function renderCadastro(el, params) {
   let tipo = params.get('tipo') || 'cliente';
   if (!['cliente', 'oficina'].includes(tipo)) tipo = 'cliente';
@@ -240,6 +257,13 @@ function renderCadastro(el, params) {
   });
 }
 
+/**
+ * Valida localmente um número de CPF no formulário de cadastro de cliente, verificando tamanho (11 dígitos),
+ * rejeitando sequências repetidas e conferindo os dois dígitos verificadores por módulo 11.
+ *
+ * @param {string} valor CPF informado no campo de cadastro (com ou sem pontuação).
+ * @returns {boolean} `true` quando o CPF é matematicamente válido.
+ */
 function validarCpfCadastro(valor) {
   const cpf = valor.replace(/\D/g, '');
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
@@ -251,10 +275,23 @@ function validarCpfCadastro(valor) {
     calcularDigito(cpf.slice(0, 10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]) === Number(cpf[10]);
 }
 
+/**
+ * Converte um caractere alfanumérico de CNPJ para seu peso inteiro (`ASCII - 48`) conforme
+ * especificação técnica da Receita Federal.
+ *
+ * @param {string} caractere Caractere único (`0-9` ou `A-Z`).
+ * @returns {number} Valor numérico correspondente para cálculo do dígito verificador.
+ */
 function valorCaractereCnpjCadastro(caractere) {
   return caractere.charCodeAt(0) - 48;
 }
 
+/**
+ * Calcula um dígito verificador de CNPJ aplicando pesos cíclicos de 2 a 9 da direita para a esquerda em módulo 11.
+ *
+ * @param {string} base Base de 12 ou 13 caracteres do CNPJ.
+ * @returns {number} Dígito verificador resultante (0 a 9).
+ */
 function calcularDigitoCnpjCadastro(base) {
   let peso = 2;
   let soma = 0;
@@ -266,6 +303,13 @@ function calcularDigitoCnpjCadastro(base) {
   return resto < 2 ? 0 : 11 - resto;
 }
 
+/**
+ * Valida localmente o CNPJ informado no cadastro de oficina mecânica, suportando CNPJ numérico
+ * e alfanumérico de 14 posições com verificação dos dois dígitos finais.
+ *
+ * @param {string} valor CNPJ informado com ou sem máscara.
+ * @returns {boolean} `true` se o CNPJ possuir formato e dígitos verificadores válidos.
+ */
 function validarCnpjCadastro(valor) {
   const cnpj = valor.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
   if (!/^[A-Z0-9]{12}\d{2}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
@@ -273,17 +317,38 @@ function validarCnpjCadastro(valor) {
     calcularDigitoCnpjCadastro(cnpj.slice(0, 13)) === Number(cnpj[13]);
 }
 
+/**
+ * Aplica a máscara `000.000.000-00` ao valor digitado no campo de CPF durante o cadastro.
+ *
+ * @param {string} valor Texto atual do input de CPF.
+ * @returns {string} CPF formatado com pontos e hífen.
+ */
 function formatarCpfCadastro(valor) {
   const cpf = valor.replace(/\D/g, '').slice(0, 11);
   return cpf.replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
 }
 
+/**
+ * Aplica a máscara `00.000.000/0000-00` ao valor digitado no campo de CNPJ durante o cadastro.
+ *
+ * @param {string} valor Texto atual do input de CNPJ.
+ * @returns {string} CNPJ formatado em maiúsculas com pontos, barra e hífen.
+ */
 function formatarCnpjCadastro(valor) {
   const cnpj = valor.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 14);
   return cnpj.replace(/^(.{2})(.)/, '$1.$2').replace(/^(.{2})\.(.{3})(.)/, '$1.$2.$3')
     .replace(/^(.{2})\.(.{3})\.(.{3})(.)/, '$1.$2.$3/$4').replace(/(.{4})(.{1,2})$/, '$1-$2');
 }
 
+/**
+ * Atualiza as classes visuais de validação do Bootstrap (`is-valid` / `is-invalid`) em um input
+ * de documento (CPF ou CNPJ) conforme o resultado da função validadora.
+ *
+ * @param {HTMLInputElement} input Elemento de input do documento.
+ * @param {function(string): boolean} validar Função validadora (`validarCpfCadastro` ou `validarCnpjCadastro`).
+ * @param {boolean} [mostrarVazio=false] Se `true`, marca como inválido mesmo quando o campo estiver em branco.
+ * @returns {boolean} Resultado booleano da validação do documento.
+ */
 function validarDocumentoCadastro(input, validar, mostrarVazio = false) {
   const valido = validar(input.value);
   const temValor = input.value.replace(/[^a-zA-Z0-9]/g, '').length > 0;
@@ -293,6 +358,13 @@ function validarDocumentoCadastro(input, validar, mostrarVazio = false) {
   return valido;
 }
 
+/**
+ * Alterna o formulário de cadastro entre os modos Pessoa Física (`cliente`, exibindo CPF)
+ * e Pessoa Jurídica (`oficina`, exibindo CNPJ, nome fantasia, razão social e endereço).
+ *
+ * @param {'cliente'|'oficina'} tipo Tipo de conta selecionado nas abas do formulário.
+ * @returns {void}
+ */
 function alternarTipoCad(tipo) {
   document.getElementById('cad-tipo').value = tipo;
   document.getElementById('campo-cpf-wrap').style.display = tipo === 'cliente' ? '' : 'none';
@@ -303,6 +375,14 @@ function alternarTipoCad(tipo) {
   });
 }
 
+/**
+ * Alterna a visibilidade de um campo de senha entre texto oculto (`password`) e texto legível (`text`),
+ * atualizando o ícone de olho correspondente no botão acionado.
+ *
+ * @param {string} id Atributo `id` do elemento `<input>` de senha.
+ * @param {HTMLElement} btn Botão que contém o ícone `bi-eye` / `bi-eye-slash`.
+ * @returns {void}
+ */
 function togglePass(id, btn) {
   const inp = document.getElementById(id);
   const ico = btn.querySelector('i');
@@ -311,6 +391,14 @@ function togglePass(id, btn) {
 }
 
 // ─── PERFIL ─────────────────────────────────────────
+/**
+ * Renderiza a página "Meu Perfil" do usuário autenticado, permitindo gerenciar foto de avatar
+ * (upload até 5 MB e remoção), atualizar dados pessoais, capturar coordenadas GPS e endereço comercial
+ * (quando oficina) e alterar a senha de acesso.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal onde o perfil será renderizado.
+ * @returns {Promise<void>}
+ */
 async function renderPerfil(el) {
   el.innerHTML = '<div class="loading">Carregando perfil...</div>';
 
@@ -587,6 +675,13 @@ async function renderPerfil(el) {
 
 
 // ─── ESQUECI SENHA ──────────────────────────────────
+/**
+ * Renderiza a tela de solicitação de recuperação de senha por e-mail, enviando o endereço
+ * informado para `/api/auth/esqueci-senha` e exibindo mensagem de confirmação.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal onde o formulário será renderizado.
+ * @returns {void}
+ */
 function renderEsqueciSenha(el) {
   el.innerHTML = `
     <div class="row justify-content-center">
@@ -641,6 +736,15 @@ function renderEsqueciSenha(el) {
 }
 
 // ─── REDEFINIR SENHA ────────────────────────────────
+/**
+ * Renderiza a tela de definição de nova senha a partir do link de recuperação enviado por e-mail.
+ * Valida previamente a vigência do token junto à API (`/auth/verificar-token-reset/:token`)
+ * antes de apresentar o formulário e redireciona para o login após a conclusão.
+ *
+ * @param {HTMLElement} el Elemento contêiner principal da página.
+ * @param {URLSearchParams} params Parâmetros da rota contendo o `token` temporário de recuperação.
+ * @returns {Promise<void>}
+ */
 async function renderRedefinirSenha(el, params) {
   const token = params.get('token');
 
