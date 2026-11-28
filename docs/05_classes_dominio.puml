@@ -1,0 +1,208 @@
+@startuml 05_classes_dominio
+' Figura 13 – Diagrama de classes de domínio (com operações)
+' As operações correspondem às funções dos services do back-end
+' (backend/src/services). O código não usa classes de domínio.
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam classFontSize 12
+skinparam classBorderColor #2B4C9B
+skinparam classBackgroundColor white
+hide empty members
+title Diagrama de Classes de Domínio (derivado do esquema do banco e dos services)
+
+class Usuario {
+  id : int
+  nome : texto
+  email : texto <<único>>
+  senha : texto (hash bcrypt)
+  telefone : texto
+  tipo : {cliente, oficina, admin}
+  status : {ativo, inativo, bloqueado, pendente_aprovacao}
+  foto_url : texto
+  --
+  + cadastrar()
+  + login()
+  + atualizarPerfil()
+  + atualizarFoto()
+  + removerFoto()
+  + solicitarRedefinicaoSenha()
+  + redefinirSenha()
+}
+note top of Usuario
+  O administrador não possui tabela própria:
+  é um Usuario com tipo = 'admin'.
+end note
+
+class Cliente {
+  cpf : texto <<único>>
+  --
+  + buscarOficinas()
+  + favoritarOficina()
+  + desfavoritarOficina()
+  + avaliarAtendimento()
+}
+
+class Notificacao {
+  tipo, titulo, mensagem : texto
+  lida : bool
+  link : texto
+  --
+  + marcarComoLida()
+  + marcarTodasComoLidas()
+}
+
+class Veiculo {
+  placa : texto <<única>>
+  marca, modelo : texto
+  ano : int
+  tipo : {carro, moto}
+  --
+  + cadastrar()
+  + atualizar()
+  + remover()
+}
+
+class Favorito
+
+class Oficina {
+  cnpj : texto <<único>>
+  nome_fantasia : texto
+  razao_social : texto
+  endereco : logradouro, numero, bairro, cidade, uf, cep
+  latitude, longitude : real
+  nota_media : real
+  total_avaliacoes : int
+  status_aprovacao : {pendente, aprovada, rejeitada}
+  motivo_rejeicao : texto
+  --
+  + atualizarPerfil()
+  + aprovar()
+  + rejeitar()
+  + recalcularNota()
+  + calcularMetricas()
+  + gerarCsvMetricas()
+}
+
+class OfertaServico <<oficina_servicos>> {
+  preco_modalidade : {fixo, a_partir_de, orcamento}
+  preco : real
+  duracao_minutos : int
+  ativo : bool
+  --
+  + criar()
+  + atualizar()
+  + remover()
+}
+
+class Disponibilidade {
+  dia_semana : 0..6
+  hora_inicio, hora_fim : HH:MM
+  --
+  + salvar()
+}
+
+class Bloqueio {
+  data_inicio, data_fim : data/hora
+  motivo : texto
+  --
+  + criar()
+  + remover()
+}
+
+class Servico <<catalogo_servicos>> {
+  nome : texto
+  categoria : texto
+  descricao : texto
+}
+
+class Agendamento {
+  data_hora : data/hora
+  duracao_minutos : int
+  status : StatusAgendamento
+  valor_estimado : real
+  numero_os : int
+  defeito_reclamado : texto
+  descricao_servicos : texto
+  iniciado_em, concluido_em
+  --
+  + listarHorariosLivres()
+  + agendar()
+  + cancelarPeloCliente()
+  + executarAcaoAtendimento(acao)
+  + salvarRegistro()
+  + buscarComprovante()
+  + buscarOrdemDeServico()
+}
+
+class ItemAtendimento <<agendamento_itens>> {
+  tipo : {peca_instalada, peca_retirada, produto, mao_de_obra}
+  codigo, descricao : texto
+  quantidade : real
+  unidade : texto
+  valor_unitario : real
+  --
+  + adicionar()
+  + atualizar()
+  + remover()
+}
+
+class FotoAtendimento <<agendamento_fotos>> {
+  url : texto
+  --
+  + registrar()
+  + remover()
+}
+
+class Avaliacao {
+  qtd_estrelas : 1..5
+  comentario : texto
+  ocultada : bool
+  --
+  + ocultar()
+  + restaurar()
+}
+
+enum StatusAgendamento {
+  solicitado
+  confirmado
+  em_andamento
+  concluido
+  cancelado
+  recusado
+}
+
+Usuario <|-- Cliente
+Usuario <|-- Oficina
+Usuario "1" *-- "0..*" Notificacao
+
+Cliente "1" -- "0..*" Veiculo : possui
+Cliente "1" -- "0..*" Favorito
+Favorito "0..*" -- "1" Oficina
+Cliente "1" -- "0..*" Agendamento : solicita
+
+Oficina "1" *-- "0..*" OfertaServico : oferece
+Oficina "1" *-- "0..*" Disponibilidade
+Oficina "1" *-- "0..*" Bloqueio
+OfertaServico "0..*" --> "1" Servico
+Oficina "1" -- "0..*" Agendamento : atende
+
+Servico "1" -- "0..*" Agendamento
+Veiculo "1" -- "0..*" Agendamento
+Agendamento "1" *-- "0..20" FotoAtendimento
+Agendamento "1" *-- "0..60" ItemAtendimento
+Agendamento "1" -- "0..1" Avaliacao
+Agendamento ..> StatusAgendamento
+
+note bottom of Agendamento
+  executarAcaoAtendimento(acao): confirmar, recusar,
+  iniciar, concluir ou cancelar, conforme as
+  transições permitidas em utils/atendimento.ts.
+end note
+
+legend right
+  As operações correspondem às funções dos services
+  do back-end (backend/src/services); o código é
+  organizado em funções, não em classes de domínio.
+endlegend
+@enduml
