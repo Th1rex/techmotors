@@ -1,3 +1,10 @@
+/**
+ * Rotas de /api/auth: login, cadastro, perfil, foto e recuperação de senha.
+ *
+ * Login, cadastro e recuperação são públicos (com limitação de tentativas no server.ts); perfil e foto
+ * exigem token. Como nos demais módulos, a rota só lê a requisição (corpo, parâmetros e arquivo enviado)
+ * e chama o auth.service, onde ficam as regras.
+ */
 import path from 'path';
 
 import { Router, Request, Response, NextFunction } from 'express';
@@ -84,7 +91,7 @@ router.get('/me', autenticar, (req: AuthRequest, res: Response) => {
 /**
  * GET /api/auth/perfil
  * Recupera os dados cadastrais completos do usuário autenticado, incluindo informações específicas
- * de cliente (CPF) ou de oficina (CNPJ, endereço, geolocalização e horário de funcionamento).
+ * de cliente (CPF) ou de oficina (CNPJ, endereço e geolocalização).
  *
  * @param req Requisição autenticada contendo o identificador do usuário em `req.user.id`.
  * @param res Resposta HTTP com os dados consolidados do perfil.
@@ -147,7 +154,7 @@ router.delete(
 /**
  * PUT /api/auth/perfil
  * Atualiza os dados cadastrais e/ou senha do usuário autenticado e emite um novo token JWT
- * refletindo possíveis alterações de nome ou e-mail.
+ * refletindo a alteração de nome (o e-mail não pode ser alterado).
  *
  * @param req Requisição autenticada contendo os campos a atualizar no corpo JSON.
  * @param res Resposta HTTP com `{ message, user, token }`.

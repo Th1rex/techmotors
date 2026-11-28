@@ -1,3 +1,11 @@
+/**
+ * Roteador da SPA (aplicação de página única) e menus por perfil.
+ *
+ * O servidor sempre entrega o mesmo index.html; a tela muda pelo hash da URL (#login, #cliente-busca,
+ * #oficina-agenda...). handleRoute lê o hash a cada "hashchange", redireciona o usuário logado para o
+ * painel do seu perfil (oficina ainda não aprovada vai para a tela de aguardo) e chama a função render*
+ * da tela. renderNavbar monta o menu conforme o perfil (cliente, oficina ou administrador).
+ */
 // TechMotors SPA Router
 let currentPage = '';
 let oficinaStatusAprovacao = null;

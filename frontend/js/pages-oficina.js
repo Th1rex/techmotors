@@ -1,3 +1,8 @@
+/**
+ * Telas do perfil Oficina: aguardo da aprovação, agenda da semana, quadro de solicitações com o modal
+ * de registro do atendimento (fotos, relato e itens), ordem de serviço para impressão, disponibilidade,
+ * bloqueios, serviços próprios, painel de métricas (com CSV) e notificações.
+ */
 // Oficina Pages
 
 /**
@@ -43,7 +48,7 @@ async function renderOficinaAguardando(el) {
 }
 
 /**
- * Renderiza a grade de agenda semanal da oficina (08h às 18h, domingo a sábado),
+ * Renderiza a grade de agenda semanal da oficina (08h às 18h, segunda a domingo),
  * com navegação entre semanas, alerta de solicitações pendentes e abertura do modal de atendimento ao clicar em um slot ocupado.
  *
  * @param {HTMLElement} el - Elemento container principal onde a página será injetada.
@@ -1398,6 +1403,8 @@ async function excluirServico(id) {
 
 /**
  * Renderiza o formulário de edição dos dados cadastrais e endereço comercial da oficina mecânica.
+ * Usada pela rota #oficina-perfil, que não aparece no menu: o "Meu Perfil" do menu abre renderPerfil
+ * (pages-auth.js), que também atende a oficina.
  *
  * @param {HTMLElement} el - Elemento contêiner principal da página.
  * @returns {Promise<void>}
@@ -1610,7 +1617,7 @@ async function renderOficinaMetricas(el) {
 
 // ─── NOTIFICAÇÕES DA OFICINA ────────────────────────
 /**
- * Renderiza a central de notificações da oficina (novos agendamentos, cancelamentos e avaliações recebidas)
+ * Renderiza a central de notificações da oficina (novas solicitações e cancelamentos feitos pelos clientes)
  * e marca automaticamente todas as notificações pendentes como lidas ao carregar a tela.
  *
  * @param {HTMLElement} el - Elemento contêiner principal da página.

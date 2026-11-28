@@ -1,3 +1,9 @@
+/**
+ * agendamento.service: agendar em horário livre (com aviso à oficina) e as recusas no servidor (dados
+ * incompletos, veículo de outro cliente, 422 fora da disponibilidade, data bloqueada ou passada, 409 por
+ * horário ocupado ou sobreposto), cancelamento pelo cliente e reagendamento do horário liberado por
+ * cancelamento ou recusa, com o banco ainda barrando dois agendamentos ativos no mesmo horário.
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

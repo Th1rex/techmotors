@@ -9,6 +9,10 @@ export interface TransicaoAtendimento {
 }
 
 // Cada ação só é aceita a partir de determinados status.
+// Máquina de estados do atendimento: solicitado -> confirmado -> em_andamento -> concluido.
+// Recusar vale só para solicitações novas; cancelar (pela oficina) vale para confirmado ou em andamento.
+// Fora dessas origens, executarAcaoAtendimento responde 409. O cancelamento feito pelo cliente segue
+// outra regra (cancelarPeloCliente: solicitado ou confirmado).
 export const TRANSICOES_ATENDIMENTO: Record<AcaoAtendimento, TransicaoAtendimento> = {
   confirmar: { de: ['solicitado'], para: 'confirmado' },
   recusar: { de: ['solicitado'], para: 'recusado' },

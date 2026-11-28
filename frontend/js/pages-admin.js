@@ -1,3 +1,7 @@
+/**
+ * Telas do perfil Administrador: dashboard (com CSV), oficinas aguardando aprovação e detalhes da
+ * oficina, gestão de usuários e detalhe do usuário, ranking, moderação de avaliações e notificações.
+ */
 // Admin Pages — Enhanced v2.0
 
 /**

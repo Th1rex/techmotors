@@ -1,3 +1,8 @@
+/**
+ * Funções compartilhadas por todas as telas: chamada à API REST com o token JWT (guardado no
+ * localStorage e enviado no cabeçalho Authorization), sessão do usuário, download de CSV e utilidades
+ * de interface (formatação de moeda, data e status, escape de HTML contra XSS e mensagens toast).
+ */
 // API Helper - TechMotors Frontend
 const API_BASE = '/api';
 

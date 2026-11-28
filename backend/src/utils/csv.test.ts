@@ -1,3 +1,6 @@
+/**
+ * utils/csv: aspas e escape dos campos e neutralização de fórmulas (=, +, - e @) em células de texto.
+ */
 import { describe, expect, it } from 'vitest';
 
 import { gerarCsv } from './csv';

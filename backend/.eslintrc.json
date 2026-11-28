@@ -1,4 +1,5 @@
 {
+  // Análise estática do back-end (npm run lint); o pre-commit (lefthook) também executa estas regras.
   "root": true,
   "parser": "@typescript-eslint/parser",
   "parserOptions": {

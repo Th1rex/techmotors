@@ -426,6 +426,7 @@ export function removerVeiculo(clienteId: number, veiculoId: number): void {
 /**
  * Recalcula e persiste a nota média e o total de avaliações de uma oficina, considerando exclusivamente
  * avaliações visíveis (`ocultada = 0`).
+ * Também é chamada pela moderação do administrador ao ocultar ou restaurar uma avaliação.
  *
  * @param oficinaId - ID da oficina cuja reputação será atualizada.
  * @returns Não retorna valor.
@@ -460,6 +461,8 @@ export function avaliarAtendimento(clienteId: number, dados: DadosAvaliacao): vo
     .get(agendamento_id, clienteId) as any;
   if (!ag) throw new AppError(400, 'Agendamento não disponível para avaliação.');
 
+  // UNIQUE(agendamento_id) em avaliacoes garante uma avaliação por atendimento: a segunda tentativa vira
+  // 409 ("Você já avaliou este agendamento.") no tratarErros. Avaliar não gera notificação para a oficina.
   const transaction = db.transaction(() => {
     db.prepare(
       'INSERT INTO avaliacoes (agendamento_id, cliente_id, oficina_id, qtd_estrelas, comentario) VALUES (?, ?, ?, ?, ?)'

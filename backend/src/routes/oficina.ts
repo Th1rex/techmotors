@@ -1,3 +1,12 @@
+/**
+ * Rotas de /api/oficina: status da aprovação, perfil, agenda, quadro de atendimento, registro do
+ * atendimento (texto, fotos e itens), ordem de serviço, disponibilidade, bloqueios, serviços,
+ * métricas/CSV e notificações.
+ *
+ * Todas exigem token de oficina; exceto GET /status, também exigem oficina aprovada (exigirOficinaAprovada
+ * responde 403 enquanto o cadastro estiver pendente ou rejeitado). A rota só lê a requisição e chama o
+ * service (oficina.service ou agendamento.service).
+ */
 import crypto from 'crypto';
 import path from 'path';
 
@@ -34,7 +43,7 @@ const uploadFotoAtendimento = multer({
 
 /**
  * GET /api/oficina/status
- * Consulta o status cadastral atual da oficina autenticada (`pendente`, `aprovado` ou `rejeitado`),
+ * Consulta o status cadastral atual da oficina autenticada (`pendente`, `aprovada` ou `rejeitada`),
  * permitindo que o frontend exiba a tela de aguardo antes da aprovação pelo administrador.
  *
  * @param req Requisição autenticada da oficina.
@@ -62,8 +71,8 @@ router.use(
 
 /**
  * GET /api/oficina/perfil
- * Retorna os dados comerciais completos da oficina aprovada (CNPJ, endereço, telefone,
- * coordenadas geográficas, descrição e horários de funcionamento).
+ * Retorna os dados comerciais da oficina aprovada (CNPJ, endereço e coordenadas geográficas),
+ * com nome do responsável, e-mail e telefone da conta.
  *
  * @param req Requisição autenticada da oficina.
  * @param res Resposta HTTP com `{ perfil }`.
@@ -94,8 +103,8 @@ router.put(
 
 /**
  * GET /api/oficina/agenda
- * Lista os agendamentos ativos da semana selecionada juntamente com a grade de disponibilidade
- * diária e os bloqueios de datas da oficina para montagem da agenda semanal visual.
+ * Lista os agendamentos da semana selecionada (segunda a domingo, sem cancelados e recusados)
+ * e o total de solicitações pendentes, para montar a agenda semanal.
  *
  * @param req Requisição contendo a data inicial opcional `inicio` (`AAAA-MM-DD`) na query string.
  * @param res Resposta HTTP com `{ inicio, fim, agendamentos, disponibilidade, bloqueios }`.
@@ -110,7 +119,7 @@ router.get(
 
 /**
  * GET /api/oficina/solicitacoes
- * Lista todos os agendamentos da oficina autenticada, permitindo filtrar opcionalmente por status
+ * Lista os agendamentos da oficina autenticada em um status (padrão: `solicitado`)
  * (`solicitado`, `confirmado`, `em_andamento`, `concluido`, `cancelado` ou `recusado`).
  *
  * @param req Requisição contendo o filtro opcional `status` na query string.
@@ -128,8 +137,8 @@ router.get(
 /**
  * GET /api/oficina/quadro
  * Retorna os agendamentos da oficina agrupados nas quatro colunas do quadro Kanban de atendimento
- * (`demanda`, `confirmados`, `em_andamento` e `concluidos`), enriquecidos com contadores de fotos,
- * itens e valores da Ordem de Serviço.
+ * (`solicitado`, `confirmado`, `em_andamento` e os últimos `concluido`), com a contagem de fotos e itens
+ * de cada atendimento e os totais por status.
  *
  * @param req Requisição autenticada da oficina.
  * @param res Resposta HTTP com as listas agrupadas por etapa do fluxo.
@@ -168,7 +177,7 @@ router.post(
 
 /**
  * GET /api/oficina/disponibilidade
- * Lista a configuração de expediente e capacidade simultânea de atendimento para cada dia da semana (0 a 6).
+ * Lista o expediente (início, fim e se o dia está ativo) de cada dia da semana (0 = domingo a 6 = sábado).
  *
  * @param req Requisição autenticada da oficina.
  * @param res Resposta HTTP com `{ disponibilidade }`.
@@ -183,7 +192,7 @@ router.get(
 
 /**
  * PUT /api/oficina/disponibilidade
- * Substitui de forma transacional a grade semanal de disponibilidade de horários e capacidade
+ * Substitui de forma transacional a grade semanal de expediente
  * por intervalo da oficina autenticada.
  *
  * @param req Requisição contendo o array `dias` no corpo JSON.
@@ -283,7 +292,7 @@ router.post(
 
 /**
  * PUT /api/oficina/servicos/:id
- * Atualiza os dados, preço, duração ou status ativo/inativo de um serviço próprio da oficina.
+ * Atualiza nome, categoria, descrição, modalidade de preço, preço e duração de um serviço próprio da oficina.
  *
  * @param req Requisição contendo o `id` do serviço na rota e os dados atualizados no corpo JSON.
  * @param res Resposta HTTP confirmando a atualização.
@@ -300,8 +309,8 @@ router.put(
 
 /**
  * DELETE /api/oficina/servicos/:id
- * Remove um serviço do catálogo da oficina, bloqueando a exclusão caso já existam agendamentos
- * vinculados a ele (orientando a oficina a apenas desativá-lo para preservar o histórico).
+ * Remove um serviço do catálogo da oficina. A oferta sai da vitrine; os agendamentos antigos
+ * continuam apontando para o registro do serviço em catalogo_servicos.
  *
  * @param req Requisição contendo o `id` do serviço nos parâmetros de rota.
  * @param res Resposta HTTP confirmando a remoção.
@@ -318,7 +327,7 @@ router.delete(
 
 /**
  * GET /api/oficina/metricas/exportar
- * Exporta o relatório gerencial de métricas, receitas, serviços mais agendados e histórico de atendimentos
+ * Exporta o relatório com os indicadores (agendamentos por status, receita e nota) e o histórico de atendimentos
  * da oficina em formato CSV com BOM UTF-8 (`\uFEFF`).
  *
  * @param req Requisição autenticada da oficina.
@@ -339,8 +348,9 @@ router.get(
 
 /**
  * GET /api/oficina/metricas
- * Calcula os indicadores operacionais e financeiros da oficina: atendimentos de hoje/mês,
- * receita total e mensal, avaliações, ranking de serviços mais procurados e próximos compromissos.
+ * Calcula os indicadores da oficina: agendamentos de hoje (fuso de Brasília), pendentes, total do mês,
+ * receita total e mensal, nota média e contagem por status.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita soma o valor_estimado, e não o total da OS.
  *
  * @param req Requisição autenticada da oficina.
  * @param res Resposta HTTP com os indicadores calculados.
@@ -370,8 +380,9 @@ router.get(
 
 /**
  * GET /api/oficina/notificacoes
- * Lista as últimas notificações internas da oficina (novos agendamentos, cancelamentos, avaliações e aprovação)
+ * Lista as últimas notificações da oficina (novas solicitações e cancelamentos feitos pelos clientes)
  * e a contagem de itens não lidos.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a aprovação ou rejeição do cadastro não gera notificação.
  *
  * @param req Requisição autenticada da oficina.
  * @param res Resposta HTTP com `{ notificacoes, nao_lidas }`.
@@ -437,14 +448,14 @@ router.put(
 
 /**
  * POST /api/oficina/agendamento/:id/fotos
- * Anexa uma nova foto de vistoria ou comprovação técnica ao atendimento em andamento (limite de até 6 fotos
- * de 8 MB cada), validando previamente a permissão e o limite antes de gravar o arquivo em disco.
+ * Anexa uma nova foto de vistoria ou comprovação técnica ao atendimento em andamento (até 20 fotos
+ * por atendimento, 8 MB cada), validando previamente a permissão e o limite antes de gravar o arquivo em disco.
  *
  * @param req Requisição multipart contendo o arquivo no campo `foto` e o `id` do agendamento na rota.
  * @param res Resposta HTTP 201 com `{ foto, message }`.
  * @param next Callback para encaminhar falhas de upload ao middleware `tratarErros`.
  * @returns Metadados da foto registrada no atendimento.
- * @throws {AppError} 400 se o limite de 6 fotos/8 MB for atingido, se o agendamento não estiver em andamento ou se o arquivo for inválido.
+ * @throws {AppError} 400 se o limite de 20 fotos for atingido, se o agendamento não estiver em andamento ou se o arquivo for inválido.
  */
 router.post(
   '/agendamento/:id/fotos',

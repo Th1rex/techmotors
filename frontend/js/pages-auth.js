@@ -1,9 +1,17 @@
+/**
+ * Telas de acesso e conta, comuns aos três perfis: login, cadastro (cliente com CPF ou oficina com CNPJ),
+ * "Meu Perfil" (dados, foto e senha; para a oficina, também endereço e localização) e recuperação
+ * de senha (pedido do link e definição da nova senha).
+ */
 // Login & Cadastro Pages
 
 /**
  * Renderiza a tela de autenticação (Login) do TechMotors, gerenciando a submissão das credenciais,
  * bloqueio contra cliques duplicados, persistência do token JWT e redirecionamento automático
  * conforme o perfil do usuário (`cliente`, `oficina` ou `admin`).
+ *
+ * DESVIO CONHECIDO (Quadro 66 do TCC): o quadro "Contas de teste" exibe as contas e a
+ * senha de demonstração; deveria aparecer só em ambiente de desenvolvimento.
  *
  * @param {HTMLElement} el Elemento contêiner principal (`#app-content`) onde o formulário será renderizado.
  * @returns {void}

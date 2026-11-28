@@ -1,4 +1,9 @@
 
+/**
+ * Telas do perfil Cliente: início, busca de oficinas, página da oficina, assistente de agendamento
+ * em 4 passos (serviços, data e horário, veículo e confirmação), Meus Agendamentos, veículos, avaliação,
+ * histórico, favoritos, notificações e comprovante.
+ */
 // ═══════════════════════════════════════════
 // Cliente Pages — Redesigned UX v2.0
 // ═══════════════════════════════════════════
@@ -561,6 +566,8 @@ async function renderAgendarPasso2(oficina_id) {
   if (!agendaState.servico_ids.length) { navegarPara('cliente-agendar', { oficina_id, passo:'1' }); return ''; }
   // Define o dia seguinte como data padrão inicial caso o cliente ainda não tenha escolhido uma data
   const dataSel = agendaState.data || new Date(Date.now()+86400000).toISOString().split('T')[0];
+  // DESVIO CONHECIDO (Quadro 66 do TCC): a consulta usa duracao=60 fixo, e não a soma das
+  // durações dos serviços escolhidos no passo 1; para serviços longos, o servidor pode recusar com 422.
   const slotsData = await api(`/cliente/horarios?oficina_id=${oficina_id}&data=${dataSel}&duracao=60`);
 
   const slotsHtml = slotsData.slots.length === 0

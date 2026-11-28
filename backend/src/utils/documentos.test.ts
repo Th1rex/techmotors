@@ -1,3 +1,7 @@
+/**
+ * utils/documentos: validação de CPF e de CNPJ (numérico e alfanumérico), formatação dos documentos e
+ * máscara do CPF exibido na ordem de serviço.
+ */
 import { describe, expect, it } from 'vitest';
 
 import {

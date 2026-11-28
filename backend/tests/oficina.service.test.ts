@@ -1,3 +1,7 @@
+/**
+ * oficina.service: bloqueios de datas (grava início e fim válidos no formato do datetime-local e
+ * recusa com 422 fim anterior ou igual ao início).
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

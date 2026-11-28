@@ -75,24 +75,28 @@ export function tratarErros(err: unknown, _req: Request, res: Response, next: Ne
     return;
   }
 
+  // 1) Erro de regra de negócio lançado pelos services (400, 403, 404, 409, 422...).
   if (err instanceof AppError) {
     if (err.status >= 500) console.error(err.causa ?? err);
     res.status(err.status).json({ error: err.message, ...err.extras });
     return;
   }
 
+  // 2) Violação de UNIQUE no banco (e-mail, CPF, CNPJ, placa, avaliação repetida ou o índice parcial
+  //    de horário ativo): vira 409 com mensagem de negócio, nunca 500.
   if (ehErroDeUnicidade(err)) {
     res.status(409).json({ error: mensagemDeDuplicidade(err) });
     return;
   }
 
+  // 3) Erros do próprio Express, como JSON malformado (400) ou corpo acima de 2 MB (413).
   const statusExpress = statusDeErroDoExpress(err);
   if (statusExpress) {
     res.status(statusExpress).json({ error: 'Requisição inválida.' });
     return;
   }
 
-  // Erro inesperado: o detalhe fica no log e nunca é devolvido ao cliente.
+  // 4) Erro inesperado: o detalhe fica no log e nunca é devolvido ao cliente.
   console.error(err);
   res.status(500).json({ error: 'Erro interno do servidor' });
 }

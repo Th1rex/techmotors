@@ -1,3 +1,7 @@
+/**
+ * utils/datas: datas de calendário no fuso de Brasília mesmo com o processo em UTC (hoje, mês atual,
+ * segunda-feira da semana) e soma de dias atravessando mês, ano e 29 de fevereiro.
+ */
 import { describe, expect, it } from 'vitest';
 
 import { hoje, mesAtual, segundaFeiraDaSemana, somarDias } from './datas';

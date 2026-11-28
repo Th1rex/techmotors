@@ -23,6 +23,8 @@ export interface FiltrosUsuarios {
  * O relatório inclui indicadores globais (clientes, oficinas aprovadas/pendentes, agendamentos, taxa de conclusão,
  * avaliações visíveis e receita bruta estimada dos serviços concluídos), série histórica mensal, desempenho
  * por oficina e listagem detalhada de todos os agendamentos.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita soma o valor_estimado dos concluídos,
+ * e não o total dos itens da OS.
  *
  * @returns Conteúdo completo do relatório gerencial formatado em CSV pronto para download.
  * @throws {Error} Caso ocorra falha nas consultas de agregação no SQLite.
@@ -158,6 +160,8 @@ export function gerarCsvMetricas(): string {
  * totais de clientes, oficinas aprovadas e aguardando aprovação, volume total e concluído de agendamentos,
  * avaliações visíveis, receita total estimada de serviços concluídos, taxa percentual de conclusão,
  * evolução dos últimos 6 meses, top 5 oficinas por nota média e os 10 agendamentos mais recentes.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita total soma o valor_estimado dos
+ * concluídos, e não o total dos itens da OS.
  *
  * @returns Objeto consolidado com todas as métricas e listas resumidas do painel administrativo.
  * @throws {Error} Caso ocorra falha ao executar as consultas de agregação no banco de dados.
@@ -276,6 +280,7 @@ export function buscarOficina(oficinaId: number) {
  * @throws {AppError} 404 caso o ID informado não pertença a uma oficina cadastrada.
  */
 export function aprovarOficina(adminId: number, oficinaId: number): void {
+  // aprovado_em é gravado em UTC (toISOString), diferente das demais datas, que usam o horário do processo.
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
   const resultado = db
     .prepare("UPDATE oficinas SET status_aprovacao='aprovada', aprovado_por=?, aprovado_em=? WHERE usuario_id=?")
@@ -283,6 +288,8 @@ export function aprovarOficina(adminId: number, oficinaId: number): void {
   // Sem oficina com esse id, a conta não pode ser ativada (seria a de outro usuário).
   if (resultado.changes === 0) throw new AppError(404, 'Oficina não encontrada');
   db.prepare("UPDATE usuarios SET status='ativo' WHERE id=?").run(oficinaId);
+  // DESVIO CONHECIDO (Quadro 66 do TCC): a aprovação não gera notificação; a oficina só
+  // descobre a decisão ao entrar no sistema (tela de aguardo, botão "Verificar aprovação").
 }
 
 /**
@@ -299,6 +306,8 @@ export function rejeitarOficina(oficinaId: number, motivo?: string): void {
     .prepare("UPDATE oficinas SET status_aprovacao='rejeitada', motivo_rejeicao=? WHERE usuario_id=?")
     .run(motivo || '', oficinaId);
   if (resultado.changes === 0) throw new AppError(404, 'Oficina não encontrada');
+  // DESVIO CONHECIDO (Quadro 66 do TCC): a rejeição também não gera notificação, e a conta
+  // continua "pendente_aprovacao"; o motivo aparece na tela de aguardo quando a oficina faz login.
 }
 
 // ─── USUÁRIOS ───────────────────────────────────────
@@ -388,6 +397,8 @@ export function buscarUsuario(usuarioId: number) {
  * Altera o status operacional da conta de um cliente ou oficina (`'ativo'`, `'inativo'` ou `'bloqueado'`).
  * Aplica trava de segurança que impede que um administrador desative ou bloqueie a própria conta
  * ou a conta de outro administrador, evitando que a plataforma fique sem governança.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): só "bloqueado" impede o acesso (login e
+ * middleware autenticar); "inativo" é gravado, mas não restringe o uso do sistema.
  *
  * @param adminId - ID do administrador que está executando a alteração.
  * @param usuarioId - ID do usuário-alvo cujo status será modificado.
@@ -411,7 +422,9 @@ export function alterarStatusUsuario(adminId: number, usuarioId: number, status:
 /**
  * Gera os dois rankings comparativos de desempenho das oficinas aprovadas na TechMotors:
  * classificação por reputação (`por_nota`, ordenada por nota média e volume de avaliações)
- * e classificação operacional/financeira (`por_volume`, ordenada por agendamentos, concluídos e receita).
+ * e classificação por volume (`por_volume`, ordenada pelo total de agendamentos e exibindo também concluídos
+ * e receita).
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita do ranking soma o valor_estimado dos concluídos.
  *
  * @returns Objeto contendo as listas `por_nota` e `por_volume`.
  * @throws {Error} Caso ocorra falha nas consultas de agregação no SQLite.

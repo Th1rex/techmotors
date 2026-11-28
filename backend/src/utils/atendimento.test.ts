@@ -1,3 +1,7 @@
+/**
+ * utils/atendimento: transições permitidas (TRANSICOES_ATENDIMENTO), validação e normalização dos itens
+ * da OS, limites dos textos do registro e totais calculados em centavos, sem cobrar peças retiradas.
+ */
 import { describe, expect, it } from 'vitest';
 
 import {

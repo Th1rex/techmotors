@@ -35,6 +35,8 @@ const transporter = nodemailer.createTransport({
 /**
  * Armazenamento em memória dos tokens temporários de redefinição de senha,
  * mapeando o token hexadecimal ao ID do usuário e ao timestamp de expiração (30 minutos).
+ * DESVIO CONHECIDO (Quadro 66 do TCC): por ficarem só na memória, os tokens se perdem
+ * quando o servidor reinicia, o que inviabiliza a recuperação de senha em produção.
  */
 const resetTokens = new Map<string, { userId: number; expires: number }>();
 
@@ -123,6 +125,7 @@ export async function login(email?: string, senha?: string) {
     throw new AppError(401, 'E-mail ou senha inválidos');
   }
 
+  // DESVIO CONHECIDO (Quadro 66 do TCC): só "bloqueado" impede o login; "inativo" não restringe o acesso.
   if (user.status === 'bloqueado') throw new AppError(403, 'Sua conta está bloqueada.');
 
   const token = gerarToken({
@@ -433,6 +436,8 @@ export async function solicitarRedefinicaoSenha(email?: string): Promise<void> {
   resetTokens.set(token, { userId: user.id, expires });
 
   // Montar link de reset
+  // DESVIO CONHECIDO (Quadro 66 do TCC): o link aponta fixo para localhost; em produção
+  // deveria ser montado com a URL pública do sistema.
   const resetLink = `http://localhost:3000/#redefinir-senha?token=${token}`;
 
   // Enviar e-mail

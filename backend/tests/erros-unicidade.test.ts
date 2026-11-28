@@ -1,3 +1,8 @@
+/**
+ * Tratamento de erros (tratarErros) e respostas pela API: AppError com status e extras, 500 genérico sem
+ * expor o banco, 400 para JSON malformado, 409 para duplicidades (avaliação repetida, CPF), 422 fora da
+ * agenda, 403 para oficina pendente, CSV com BOM e cabeçalhos de download e o login devolvendo token.
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

@@ -69,6 +69,7 @@ export function buscarStatus(oficinaId: number) {
 /**
  * Garante que a oficina já tenha sido aprovada pelo administrador antes de liberar o acesso
  * às funcionalidades operacionais da área da oficina.
+ * É chamada pelo router de /api/oficina em todas as rotas, exceto GET /status (tela de aguardo).
  *
  * @param oficinaId - ID do usuário correspondente à oficina.
  * @returns Não retorna valor caso a oficina esteja aprovada.
@@ -379,6 +380,8 @@ export function removerServico(oficinaId: number, ofertaId: number): void {
 /**
  * Gera o conteúdo de um relatório CSV (separado por ponto e vírgula) com os indicadores consolidados de desempenho,
  * receita, reputação e o histórico detalhado de todos os atendimentos concluídos pela oficina.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita soma o valor_estimado dos agendamentos
+ * concluídos, e não o total dos itens da OS; por isso pode divergir do valor final do atendimento.
  *
  * @param oficinaId - ID da oficina autenticada.
  * @returns String formatada em CSV pronta para exportação/download.
@@ -468,6 +471,8 @@ export function gerarCsvMetricas(oficinaId: number): string {
 /**
  * Calcula os indicadores do painel gerencial (dashboard) da oficina: contagem de agendamentos por status,
  * receita acumulada e mensal, nota média, compromissos ativos do dia atual (fuso de Brasília) e solicitações pendentes.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita soma o valor_estimado dos agendamentos
+ * concluídos, e não o total dos itens da OS.
  *
  * @param oficinaId - ID da oficina autenticada.
  * @returns Objeto consolidado com todas as métricas operacionais e financeiras da oficina.

@@ -1,3 +1,8 @@
+/**
+ * admin.service: aprovação de oficinas (registra o administrador e ativa a conta; 404 para id inexistente;
+ * não reativa um cliente), rejeição com motivo, moderação de avaliações (ocultar tira da nota, restaurar
+ * devolve) e alteração de status de usuários, sem permitir mexer na própria conta ou em outro admin.
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

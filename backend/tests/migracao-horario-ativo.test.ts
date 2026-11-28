@@ -1,3 +1,8 @@
+/**
+ * Migração horario_unico_so_ativos: troca a UNIQUE(oficina_id, data_hora) da tabela pelo índice único
+ * parcial, preserva dados, tabelas filhas e a sequência de ids, libera o horário cancelado e continua
+ * barrando dois agendamentos ativos no mesmo horário.
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';

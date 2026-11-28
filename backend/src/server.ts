@@ -1,3 +1,16 @@
+/**
+ * Ponto de entrada da API TechMotors (Express + TypeScript).
+ *
+ * A ordem dos middlewares define por onde cada requisição passa:
+ *   1. cabeçalhos de segurança (CSP, X-Frame-Options, nosniff etc.);
+ *   2. CORS e leitura do corpo JSON (limite de 2 MB);
+ *   3. sanitização do corpo (remove <script>, <iframe> e atributos on*);
+ *   4. arquivos estáticos do front-end (pasta frontend/);
+ *   5. limitação de tentativas nas rotas de login, cadastro e recuperação de senha;
+ *   6. rotas da API: /api/auth, /api/cliente, /api/oficina e /api/admin;
+ *   7. fallback da SPA (index.html) ou 404 em JSON para /api inexistente;
+ *   8. tratamento central de erros (tratarErros), sempre por último.
+ */
 import 'dotenv/config';
 import path from 'path';
 
@@ -112,6 +125,8 @@ setInterval(
 );
 
 // Middleware
+// CORS libera o front-end hospedado em outra origem (restrinja com CORS_ORIGIN em produção).
+// express.json converte o corpo em objeto; JSON malformado ou acima de 2 MB vira 4xx no tratarErros.
 app.use(
   cors({
     origin: process.env.CORS_ORIGIN || '*',
@@ -149,6 +164,7 @@ function sanitizeValue(val: any): any {
 
 /**
  * Middleware global que higieniza automaticamente o corpo (`req.body`) de todas as requisições recebidas.
+ * Fica depois do express.json(): só a partir daqui o corpo já é um objeto.
  */
 app.use((req: Request, _res: Response, next: NextFunction) => {
   if (req.body) req.body = sanitizeValue(req.body);
@@ -156,9 +172,12 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
 });
 
 // Servir arquivos estáticos do frontend
+// Arquivos reais (HTML, JS, CSS, imagens e uploads) saem daqui, sem passar pelas rotas da API.
 app.use(express.static(path.join(__dirname, '../../frontend')));
 
 // Rate limit nas rotas sensíveis
+// Registrado antes das rotas: a requisição excedente recebe 429 e nem chega ao service.
+// A contagem fica em memória e zera quando o servidor reinicia.
 app.use('/api/auth/login', rateLimit(10, 15 * 60 * 1000)); // 10 tentativas por 15min
 app.use('/api/auth/esqueci-senha', rateLimit(5, 60 * 60 * 1000)); // 5 por hora
 app.use('/api/auth/cadastro', rateLimit(8, 60 * 60 * 1000)); // 8 por hora

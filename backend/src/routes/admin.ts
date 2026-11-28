@@ -1,3 +1,10 @@
+/**
+ * Rotas de /api/admin: dashboard e CSV, aprovação de oficinas, gestão de usuários, ranking,
+ * moderação de avaliações e notificações.
+ *
+ * Todas exigem token de administrador (autenticar + exigirTipo('admin')). A rota só lê a requisição e
+ * chama o admin.service.
+ */
 import { Router, Response } from 'express';
 
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
@@ -30,8 +37,10 @@ router.get(
 
 /**
  * GET /api/admin/dashboard
- * Carrega os indicadores globais do painel administrativo: totais de usuários, oficinas por status,
- * agendamentos por situação/mês, avaliações, serviços cadastrados e últimos agendamentos.
+ * Carrega os indicadores globais do painel administrativo: totais de clientes, oficinas aprovadas e
+ * pendentes, agendamentos, avaliações, receita, taxa de conclusão, evolução mensal, top 5 oficinas e
+ * últimos agendamentos.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a receita soma o valor_estimado dos concluídos.
  *
  * @param _req Requisição autenticada de administrador.
  * @param res Resposta HTTP com os indicadores e listas do dashboard.
@@ -61,7 +70,7 @@ router.get(
 
 /**
  * GET /api/admin/oficina/:id
- * Consulta os dados cadastrais completos, serviços, disponibilidade e estatísticas de uma oficina específica
+ * Consulta os dados cadastrais e os serviços de uma oficina específica
  * para análise administrativa.
  *
  * @param req Requisição contendo o `id` da oficina nos parâmetros de rota.
@@ -78,8 +87,8 @@ router.get(
 
 /**
  * POST /api/admin/aprovar/:id
- * Aprova o cadastro de uma oficina mecânica, ativando seu usuário na plataforma,
- * criando a grade padrão de disponibilidade semanal e enviando notificação de boas-vindas.
+ * Aprova o cadastro de uma oficina mecânica, registrando quem aprovou e quando e ativando a conta.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a aprovação não gera notificação para a oficina.
  *
  * @param req Requisição autenticada contendo o `id` da oficina na rota e o ID do admin em `req.user.id`.
  * @param res Resposta HTTP confirmando a aprovação.
@@ -96,8 +105,9 @@ router.post(
 
 /**
  * POST /api/admin/rejeitar/:id
- * Rejeita o cadastro de uma oficina pendente, atualizando seu status para `rejeitado`,
- * bloqueando o acesso da conta e registrando uma notificação com o motivo informado.
+ * Rejeita o cadastro de uma oficina pendente, marcando-a como `rejeitada` e guardando o motivo,
+ * que a oficina vê na tela de aguardo.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a rejeição não gera notificação e não altera o status da conta.
  *
  * @param req Requisição contendo o `id` da oficina na rota e o `motivo` opcional no corpo JSON.
  * @param res Resposta HTTP confirmando a rejeição.
@@ -136,7 +146,7 @@ router.get(
 /**
  * GET /api/admin/usuario/:id
  * Retorna a ficha detalhada de um usuário específico, incluindo veículos, agendamentos e avaliações
- * (quando cliente) ou perfil comercial, serviços e métricas de atendimento (quando oficina).
+ * (quando cliente) ou dados da oficina, serviços, últimos agendamentos e avaliações recebidas (quando oficina).
  *
  * @param req Requisição contendo o `id` do usuário nos parâmetros de rota.
  * @param res Resposta HTTP com os dados completos do usuário e seu histórico.
@@ -154,8 +164,8 @@ router.get(
 
 /**
  * GET /api/admin/ranking
- * Retorna o ranking comparativo das oficinas aprovadas ordenadas por nota média de avaliação,
- * volume de atendimentos concluídos e receita estimada.
+ * Retorna o ranking das oficinas aprovadas em duas listas: por nota média (desempate pelo número de
+ * avaliações) e por total de agendamentos, com concluídos e receita estimada (valor_estimado).
  *
  * @param _req Requisição autenticada de administrador.
  * @param res Resposta HTTP com `{ ranking }`.
@@ -224,8 +234,9 @@ router.post(
 
 /**
  * PUT /api/admin/usuarios/:id/status
- * Altera o status cadastral de uma conta de cliente ou oficina (`ativo`, `bloqueado` ou `pendente`),
+ * Altera o status cadastral de uma conta de cliente ou oficina (`ativo`, `inativo` ou `bloqueado`),
  * impedindo que administradores bloqueiem a si mesmos ou alterem o status de outras contas de administrador.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): só "bloqueado" restringe o acesso; "inativo" não.
  *
  * @param req Requisição contendo o `id` do usuário alvo na rota e o novo `status` no corpo JSON.
  * @param res Resposta HTTP confirmando a atualização de status.

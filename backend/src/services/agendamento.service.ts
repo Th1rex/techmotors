@@ -100,6 +100,9 @@ function gerarHorariosDisponiveis(
         .all(oficina_id, data) as any[])
     : [];
 
+  // DESVIO CONHECIDO (Quadro 66 do TCC): expediente, "agora" e getHours() usam o fuso do
+  // processo Node. No Render o processo roda em UTC, então os horários do dia corrente somem 3 horas
+  // antes. Correção sugerida: TZ=America/Sao_Paulo no serviço ou montar a grade com utils/datas.ts.
   const slots: string[] = [];
   const inicio = new Date(`${data}T${regra.hora_inicio}`).getTime();
   const fim = new Date(`${data}T${regra.hora_fim}`).getTime();
@@ -144,6 +147,9 @@ function gerarHorariosDisponiveis(
  * @param oficinaId - ID da oficina a ser consultada.
  * @param data - Data desejada no formato `AAAA-MM-DD`.
  * @param duracao - Duração total prevista do atendimento em minutos.
+ *   DESVIO CONHECIDO (Quadro 66 do TCC): a tela de agendamento envia sempre 60 minutos, em vez
+ *   da soma dos serviços escolhidos; o servidor revalida com a duração real em agendar() e pode
+ *   recusar o horário com 422.
  * @returns Array de strings com os horários disponíveis (`HH:MM`).
  * @throws {AppError} Lança erro 404 se a oficina não estiver ativa e aprovada.
  */
@@ -201,6 +207,10 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
     throw new AppError(422, 'Horário indisponível na agenda da oficina. Escolha um dos horários livres.');
   }
 
+  // DESVIO CONHECIDO (Quadro 66 do TCC): só o primeiro serviço (servico_ids[0]) é gravado.
+  // Duração e preço já somam todos os escolhidos, mas OS, histórico e comprovante mostram um serviço só.
+  // Se outro cliente gravar o mesmo horário nesse meio-tempo, o índice único parcial
+  // idx_agendamentos_horario_ativo recusa o INSERT e o tratarErros responde 409.
   const result = db
     .prepare(
       `INSERT INTO agendamentos (cliente_id, oficina_id, veiculo_id, servico_id, data_hora, duracao_minutos, status, valor_estimado)
@@ -259,6 +269,7 @@ export function cancelarPeloCliente(clienteId: number, agendamentoId: number, mo
     )
     .run(motivo || 'Cancelado pelo cliente', agendamentoId, clienteId);
   if (result.changes === 0) throw new AppError(400, 'Não pode ser cancelado');
+  // Com status "cancelado" o horário volta a ficar livre: sai da grade de ocupados e do índice parcial.
 
   // Notificação para a oficina
   const ag = db.prepare('SELECT oficina_id FROM agendamentos WHERE id=?').get(agendamentoId) as any;
@@ -437,6 +448,7 @@ export function montarQuadro(oficinaId: number) {
  * @throws {AppError} Lança erro 400 para ação inválida, 404 se o agendamento não existir ou 409 se a transição não for permitida no status atual.
  */
 export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number, acao: unknown, motivo: unknown) {
+  // TRANSICOES_ATENDIMENTO (utils/atendimento.ts) define de quais status cada ação pode partir.
   const transicao = obterTransicaoAtendimento(acao);
   if (!transicao) throw new AppError(400, 'Ação inválida');
 
@@ -448,6 +460,8 @@ export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number
     throw new AppError(409, 'Esta ação não está disponível na etapa atual do agendamento. Atualize a tela.');
   }
 
+  // Cada UPDATE abaixo repete o status lido (WHERE status=?): se outra ação mudou o agendamento nesse
+  // meio-tempo, nada é alterado. Recusar e cancelar liberam o horário (saem do índice parcial).
   const motivoTexto = typeof motivo === 'string' ? motivo.trim() : '';
   const transaction = db.transaction(() => {
     if (acao === 'iniciar') {

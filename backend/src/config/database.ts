@@ -14,8 +14,10 @@ process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
   return (originalEmitWarning as (...a: unknown[]) => void)(warning, ...args);
 }) as typeof process.emitWarning;
 
-// Caminho do banco configurável via env (em produção aponta para o disco
-// persistente). Fallback: pasta local backend/data/techmotors.db.
+// Caminho do banco configurável via env (DB_PATH pode apontar para um disco persistente).
+// Fallback: pasta local backend/data/techmotors.db.
+// DESVIO CONHECIDO (Quadro 66 do TCC): no plano gratuito do Render não há disco persistente
+// (DB_PATH fica comentado no render.yaml), então banco e imagens enviadas são recriados a cada publicação.
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '../../data/techmotors.db');
 
 // Criar diretório data se não existir
@@ -180,6 +182,9 @@ db.pragma('foreign_keys = ON');
  * veículos, catálogo de serviços, disponibilidade, bloqueios, agendamentos, fotos/itens de OS,
  * avaliações, favoritos e notificações), popula dados iniciais de demonstração quando vazio
  * e executa as migrações incrementais pendentes.
+ * São 15 tabelas; a tabela migracoes apenas registra quais migrações já rodaram.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): os DEFAULT datetime('now','localtime') usam o fuso
+ * do processo (UTC no Render), por isso as datas de criação aparecem adiantadas em produção.
  *
  * @returns Não retorna valor (`void`).
  * @throws {Error} Caso ocorra falha na criação das tabelas, no seed inicial ou nas migrações de schema.
@@ -354,6 +359,8 @@ export function initDatabase() {
     seedDatabase();
   }
 
+  // Migrações idempotentes: cada uma consulta a tabela migracoes e só roda uma vez, na ordem em que o
+  // esquema evoluiu (serviços próprios por oficina, fluxo de atendimento com OS, horário único só para ativos).
   migrateServicesToWorkshops();
   migrateAppointmentWorkflow();
   migrateHorarioUnicoSoParaAtivos();
@@ -481,6 +488,9 @@ function migrateAppointmentWorkflow() {
  */
 function migrateHorarioUnicoSoParaAtivos() {
   const migrationName = 'horario_unico_so_ativos';
+  // Índice único parcial: impede dois agendamentos na mesma oficina e horário, mas ignora os cancelados
+  // e recusados, para que esse horário volte a ficar livre. É a garantia final no banco, além da checagem
+  // feita em agendar(); a violação vira 409 ("Esse horário acabou de ser ocupado").
   const sqlIndiceHorario = `CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_horario_ativo
     ON agendamentos(oficina_id, data_hora) WHERE status NOT IN ('cancelado','recusado')`;
 
@@ -563,6 +573,8 @@ function migrateServicesToWorkshops() {
  * Popula o banco de dados recém-criado com dados iniciais de demonstração da TechMotors:
  * conta de administrador, clientes com veículos (carros e motos), catálogo base de serviços automotivos,
  * oficinas aprovadas e pendentes no DF, grade de disponibilidade, agendamentos e avaliações.
+ * Só roda com o banco vazio. As contas criadas aqui são as exibidas na tela de login
+ * (DESVIO CONHECIDO (Quadro 66 do TCC): a tela mostra as contas e a senha de demonstração).
  *
  * @returns Não retorna valor (`void`).
  * @throws {Error} Caso ocorra falha de inserção dentro da transação de seed.

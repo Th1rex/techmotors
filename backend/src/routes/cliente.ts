@@ -1,3 +1,10 @@
+/**
+ * Rotas de /api/cliente: vitrine e busca de oficinas, horários livres, agendamento, veículos,
+ * avaliações, favoritos, histórico, notificações e comprovante.
+ *
+ * Todas exigem token de um usuário do tipo cliente (autenticar + exigirTipo('cliente')). A rota só lê
+ * a requisição e chama o service (cliente.service ou agendamento.service).
+ */
 import { Router, Response } from 'express';
 
 import { autenticar, exigirTipo, AuthRequest } from '../middleware/auth';
@@ -11,7 +18,8 @@ router.use(autenticar, exigirTipo('cliente'));
 /**
  * GET /api/cliente/home
  * Carrega a tela inicial do cliente com as categorias de serviços disponíveis e a lista de oficinas
- * aprovadas em destaque, calculando a distância em quilômetros quando latitude e longitude são informadas.
+ * aprovadas em destaque, ordenadas pela proximidade quando latitude e longitude são informadas
+ * (a distância em km é calculada no front-end).
  *
  * @param req Requisição autenticada com `lat` e `lng` opcionais na query string.
  * @param res Resposta HTTP com `{ oficinas, categorias, usuario }`.
@@ -82,8 +90,9 @@ router.get(
 
 /**
  * GET /api/cliente/horarios
- * Calcula os horários disponíveis (slots de 30 em 30 minutos) de uma oficina para uma data específica,
- * descontando bloqueios de agenda, expediente do dia da semana e conflitos com a duração do serviço escolhido.
+ * Calcula os horários disponíveis (de hora em hora) de uma oficina para uma data específica,
+ * descontando bloqueios de agenda, expediente do dia da semana e conflitos com a duração informada.
+ * DESVIO CONHECIDO (Quadro 66 do TCC): a tela de agendamento envia sempre duracao=60.
  *
  * @param req Requisição contendo `oficina_id`, `data` (`AAAA-MM-DD`) e `duracao` (em minutos) na query string.
  * @param res Resposta HTTP com `{ slots: string[] }`.
@@ -206,7 +215,7 @@ router.put(
 /**
  * DELETE /api/cliente/veiculos/:id
  * Remove um veículo da garagem do cliente autenticado, impedindo a exclusão caso existam
- * agendamentos vinculados ao veículo para preservar o histórico de atendimentos.
+ * agendamentos não cancelados vinculados a ele (os cancelados são apagados junto).
  *
  * @param req Requisição contendo o `id` do veículo nos parâmetros de rota.
  * @param res Resposta HTTP confirmando a remoção.
@@ -224,7 +233,7 @@ router.delete(
 /**
  * POST /api/cliente/avaliar
  * Registra a avaliação do cliente (nota de 1 a 5 estrelas e comentário opcional) para um atendimento
- * já `concluido`, recalculando a média de avaliações da oficina e enviando notificação ao estabelecimento.
+ * já `concluido` e recalcula a média de avaliações da oficina (avaliar não gera notificação).
  *
  * @param req Requisição contendo `agendamento_id`, `nota` e `comentario` no corpo JSON.
  * @param res Resposta HTTP confirmando o envio da avaliação.
@@ -376,8 +385,8 @@ router.post(
 
 /**
  * GET /api/cliente/comprovante/:id
- * Recupera os dados completos do comprovante/Ordem de Serviço de um agendamento do cliente
- * (incluindo CPF mascarado conforme LGPD, dados da oficina, veículo, registro técnico, fotos, itens e totais).
+ * Recupera os dados do comprovante de um agendamento do cliente: oficina (CNPJ, endereço e telefone),
+ * serviço, veículo, data e horário, status e nome e e-mail do cliente.
  *
  * @param req Requisição contendo o `id` do agendamento nos parâmetros de rota.
  * @param res Resposta HTTP com `{ comprovante }`.

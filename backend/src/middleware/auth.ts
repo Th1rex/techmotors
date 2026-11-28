@@ -1,3 +1,11 @@
+/**
+ * Autenticação e autorização da API.
+ *
+ * - gerarToken: assina o JWT (validade de 24 h) no login, no cadastro e ao atualizar o perfil.
+ * - autenticar: confere assinatura e validade do token e reconsulta o status da conta no banco a cada
+ *   requisição, para que um bloqueio feito pelo administrador valha na hora, sem esperar o token expirar.
+ * - exigirTipo: restringe a rota a um perfil (cliente, oficina ou admin), respondendo 403 aos demais.
+ */
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
@@ -49,6 +57,7 @@ export function gerarToken(user: AuthUser): string {
  * @returns Sem retorno direto; interrompe a requisição com JSON de erro ou chama `next()`.
  */
 export function autenticar(req: AuthRequest, res: Response, next: NextFunction): void {
+  // O front-end envia o token no cabeçalho "Authorization: Bearer <token>" (ver frontend/js/api.js).
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (!token) {
     res.status(401).json({ error: 'Token não fornecido' });
@@ -62,6 +71,8 @@ export function autenticar(req: AuthRequest, res: Response, next: NextFunction):
       res.status(401).json({ error: 'Conta não encontrada.' });
       return;
     }
+    // DESVIO CONHECIDO (Quadro 66 do TCC): só "bloqueado" é barrado aqui. Uma conta marcada
+    // como "inativo" pelo administrador continua acessando o sistema.
     if (user.status === 'bloqueado') {
       res.status(403).json({ error: 'Sua conta está bloqueada.' });
       return;

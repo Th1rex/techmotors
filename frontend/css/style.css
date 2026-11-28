@@ -1,7 +1,11 @@
 /* ═══════════════════════════════════════════════════════════
    TechMotors Design System v2.0 — Premium Automotive UX
+   Organização: variáveis (:root) > base e utilitários > componentes (botões, cards, chips de horário,
+   wizard) > telas (agenda, quadro, modal de atendimento, OS para impressão) > responsivo e navbar >
+   ajustes finais (placa, mini mapa, estrelas e estados de formulário).
    ═══════════════════════════════════════════════════════════ */
 
+/* ── Variáveis de design: paleta, espaçamentos, raios, sombras e transições ── */
 :root {
   /* Core palette — Automotive Premium (azul-petróleo + âmbar dourado) */
   --tm-primary: #0B2447;

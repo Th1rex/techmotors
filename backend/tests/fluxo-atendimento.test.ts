@@ -1,3 +1,8 @@
+/**
+ * Fluxo de atendimento da oficina: migração fluxo_atendimento_os sem perda de dados, colunas do quadro,
+ * transições sem pular etapas, isolamento entre oficinas, abertura da OS com número sequencial ao iniciar,
+ * registro de textos, itens e fotos só em andamento e liberação da OS apenas após a conclusão.
+ */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
