@@ -193,6 +193,18 @@ function fmtDataBR(data, hora) {
 }
 
 /**
+ * Troca, dentro de um texto já pronto, as datas `AAAA-MM-DD` por `dd/mm/aaaa` (via `fmtDataBR`).
+ * Usada só na exibição das notificações gravadas antes do formato brasileiro: o texto salvo
+ * no banco não é alterado (ex.: "para 2026-12-08 às 10:00" aparece como "para 08/12/2026 às 10:00").
+ *
+ * @param {string|null|undefined} texto Texto da notificação.
+ * @returns {string} Texto com as datas no formato `dd/mm/aaaa`.
+ */
+function fmtDatasNoTexto(texto) {
+  return String(texto || '').replace(/(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])/g, (data) => fmtDataBR(data));
+}
+
+/**
  * Siglas das 26 UFs e do Distrito Federal para as listas suspensas de UF (cadastro de oficina e perfil).
  * O back-end valida contra a mesma lista (backend/src/utils/enderecos.ts).
  */

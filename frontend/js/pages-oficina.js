@@ -1675,7 +1675,7 @@ async function renderOficinaNotificacoes(el) {
               <strong class="small">${escapeHtml(n.titulo)}</strong>
               <small class="text-muted">${tempo}</small>
             </div>
-            <p class="mb-0 small text-muted">${escapeHtml(n.mensagem)}</p>
+            <p class="mb-0 small text-muted">${escapeHtml(fmtDatasNoTexto(n.mensagem))}</p>
             ${n.link ? `<a href="${n.link}" class="small">Ver →</a>` : ''}
           </div>
         </div>
