@@ -1,8 +1,10 @@
 /**
- * agendamento.service: agendar em horário livre (com aviso à oficina) e as recusas no servidor (dados
- * incompletos, veículo de outro cliente, 422 fora da disponibilidade, data bloqueada ou passada, 409 por
- * horário ocupado ou sobreposto), cancelamento pelo cliente e reagendamento do horário liberado por
- * cancelamento ou recusa, com o banco ainda barrando dois agendamentos ativos no mesmo horário.
+ * agendamento.service: agendar em horário livre (com aviso à oficina e data em dd/mm/aaaa) e as recusas no
+ * servidor (cliente sem veículo, dados incompletos, veículo de outro cliente, 422 fora da disponibilidade ou
+ * data passada, 409 por bloqueio da oficina com o motivo, 409 por horário ocupado ou sobreposto), grade do dia
+ * com horários livres, ocupados e bloqueados, calendário do mês com dias bloqueados, cancelamento pelo cliente
+ * e reagendamento do horário liberado por cancelamento ou recusa, com o banco ainda barrando dois
+ * agendamentos ativos no mesmo horário.
  */
 import fs from 'fs';
 import os from 'os';
@@ -28,6 +30,20 @@ function dataDaqui(dias: number): string {
   const d = new Date();
   d.setDate(d.getDate() + dias);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// AAAA-MM-DD -> dd/mm/aaaa, como aparece nas mensagens.
+function emPortugues(data: string): string {
+  return data.split('-').reverse().join('/');
+}
+
+function bloquear(inicio: string, fim: string, motivo: string | null) {
+  db.prepare('INSERT INTO bloqueios (oficina_id, data_inicio, data_fim, motivo) VALUES (?, ?, ?, ?)').run(
+    OFICINA,
+    inicio,
+    fim,
+    motivo
+  );
 }
 
 function erroDe(fn: () => unknown): any {
@@ -90,7 +106,8 @@ describe('agendar', () => {
     const aviso = db
       .prepare("SELECT mensagem FROM notificacoes WHERE usuario_id=? AND tipo='novo_agendamento' ORDER BY id DESC")
       .get(OFICINA);
-    expect(aviso.mensagem).toContain(`${data} às 10:00`);
+    expect(aviso.mensagem).toContain(`${emPortugues(data)} às 10:00`);
+    expect(aviso.mensagem).not.toContain(data);
     expect(agendamentoService.listarHorariosLivres(OFICINA, data, 60)).not.toContain('10:00');
   });
 
@@ -103,15 +120,33 @@ describe('agendar', () => {
     expect(erro.status).toBe(404);
   });
 
-  it('recusa veículo de outro cliente', () => {
+  it('recusa com 400 cliente sem nenhum veículo cadastrado', () => {
+    const semVeiculo = Number(
+      db
+        .prepare(
+          "INSERT INTO usuarios (nome, email, senha, tipo) VALUES ('Novo Cliente', 'novo@teste.com', 'x', 'cliente')"
+        )
+        .run().lastInsertRowid
+    );
+    db.prepare("INSERT INTO clientes (usuario_id, cpf) VALUES (?, '52998224725')").run(semVeiculo);
+
+    // Mesmo que tente usar o veículo de outro cliente, a resposta é a orientação para cadastrar um veículo.
+    const erro = erroDe(() => agendamentoService.agendar(semVeiculo, dadosAgendamento(dataDaqui(9), '10:00')));
+    expect(erro).toBeInstanceOf(AppError);
+    expect(erro.status).toBe(400);
+    expect(erro.message).toBe('Cadastre um veículo antes de agendar um serviço.');
+    expect(erro.extras).toEqual({ codigo: 'sem_veiculo' });
+  });
+
+  it('recusa com 400 veículo de outro cliente', () => {
     const data = dataDaqui(9);
     const veiculoDaMaria = 3; // seed: veículo do cliente 3
     const erro = erroDe(() =>
       agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00', { veiculo_id: veiculoDaMaria }))
     );
     expect(erro).toBeInstanceOf(AppError);
-    expect(erro.status).toBe(404);
-    expect(erro.message).toBe('Veículo não encontrado.');
+    expect(erro.status).toBe(400);
+    expect(erro.message).toMatch(/Veículo inválido/);
     const agendamentosComVeiculoAlheio = db
       .prepare('SELECT COUNT(*) AS c FROM agendamentos WHERE veiculo_id=? AND cliente_id=?')
       .get(veiculoDaMaria, CLIENTE).c;
@@ -132,15 +167,34 @@ describe('agendar', () => {
     expect(naoCabe.status).toBe(422);
   });
 
-  it('recusa com 422 data bloqueada pela oficina e data passada', () => {
+  it('recusa com 409 data bloqueada pela oficina, devolvendo o motivo', () => {
     const data = dataDaqui(7);
-    db.prepare('INSERT INTO bloqueios (oficina_id, data_inicio, data_fim, motivo) VALUES (?, ?, ?, ?)').run(
-      OFICINA,
-      `${data}T00:00`,
-      `${data}T23:59`,
-      'Feriado'
-    );
-    expect(erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00'))).status).toBe(422);
+    bloquear(`${data}T00:00`, `${data}T23:59`, 'Feriado interno');
+
+    const erro = erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00')));
+    expect(erro).toBeInstanceOf(AppError);
+    expect(erro.status).toBe(409);
+    expect(erro.message).toContain(emPortugues(data));
+    expect(erro.message).toContain('Feriado interno');
+    expect(erro.extras).toEqual({ bloqueado: true, motivo: 'Feriado interno' });
+    // Também fora da grade (10:30) a recusa é pelo bloqueio, e nada é gravado.
+    expect(erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:30'))).status).toBe(409);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM agendamentos WHERE DATE(data_hora)=?').get(data).c).toBe(0);
+  });
+
+  it('recusa com 409 horário que invade um bloqueio parcial e aceita o horário fora dele', () => {
+    const data = dataDaqui(14);
+    bloquear(`${data}T10:30`, `${data}T12:00`, null);
+
+    // 10:00 com 60 minutos termina às 11:00 e invade o bloqueio das 10:30.
+    const erro = erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '10:00')));
+    expect(erro.status).toBe(409);
+    expect(erro.extras).toEqual({ bloqueado: true, motivo: null });
+    expect(erro.message).toContain('dia indisponível');
+    expect(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(data, '12:00'))).not.toThrow();
+  });
+
+  it('recusa com 422 data passada', () => {
     expect(erroDe(() => agendamentoService.agendar(CLIENTE, dadosAgendamento(dataDaqui(-1), '10:00'))).status).toBe(
       422
     );
@@ -219,5 +273,73 @@ describe('horário liberado por cancelamento ou recusa', () => {
     const data = dataDaqui(12);
     criarAgendamento('solicitado', data, '15:00');
     expect(() => criarAgendamento('confirmado', data, '15:00')).toThrow(/UNIQUE constraint failed/);
+  });
+});
+
+describe('grade de horários do dia', () => {
+  it('mostra livres, ocupados e bloqueados (com o motivo) sem marcar o dia inteiro', () => {
+    const data = dataDaqui(15);
+    criarAgendamento('confirmado', data, '15:00');
+    bloquear(`${data}T10:30`, `${data}T12:00`, 'Treinamento da equipe');
+
+    const grade = agendamentoService.consultarHorarios(OFICINA, data, 60);
+    const situacao = (hora: string) => grade.horarios.find((h) => h.hora === hora);
+
+    expect(grade.expediente).toBe(true);
+    expect(grade.bloqueio_dia).toBeNull();
+    expect(situacao('09:00')).toEqual({ hora: '09:00', situacao: 'livre', motivo: null });
+    expect(situacao('10:00')).toEqual({ hora: '10:00', situacao: 'bloqueado', motivo: 'Treinamento da equipe' });
+    expect(situacao('11:00')).toEqual({ hora: '11:00', situacao: 'bloqueado', motivo: 'Treinamento da equipe' });
+    expect(situacao('15:00')?.situacao).toBe('ocupado');
+    expect(grade.slots).toContain('12:00');
+    expect(grade.slots).not.toContain('10:00');
+    expect(grade.slots).not.toContain('15:00');
+  });
+
+  it('marca o dia inteiro como bloqueado quando o bloqueio cobre todo o expediente', () => {
+    const data = dataDaqui(16);
+    bloquear(`${data}T08:00`, `${data}T18:00`, 'Feriado interno');
+
+    const grade = agendamentoService.consultarHorarios(OFICINA, data, 60);
+    expect(grade.bloqueio_dia).toEqual({ motivo: 'Feriado interno' });
+    expect(grade.slots).toEqual([]);
+    expect(grade.horarios.every((h) => h.situacao === 'bloqueado')).toBe(true);
+  });
+
+  it('recusa data em formato inválido', () => {
+    expect(erroDe(() => agendamentoService.consultarHorarios(OFICINA, '10/12/2026', 60)).status).toBe(400);
+  });
+});
+
+describe('calendário do mês', () => {
+  it('pinta como bloqueado o dia que a oficina bloqueou, com o motivo, e deixa os outros livres', () => {
+    const data = dataDaqui(17);
+    bloquear(`${data}T00:00`, `${data}T23:59`, 'Feriado interno');
+
+    const { mes, dias } = agendamentoService.montarCalendario(OFICINA, data.substring(0, 7));
+    expect(mes).toBe(data.substring(0, 7));
+    expect(dias.find((d) => d.data === data)).toEqual({ data, situacao: 'bloqueado', motivo: 'Feriado interno' });
+    expect(dias.filter((d) => d.situacao === 'bloqueado').map((d) => d.data)).toContain(data);
+  });
+
+  it('dia sem expediente sai como fechado e dia anterior a hoje como passado', () => {
+    const data = dataDaqui(18);
+    const diaDaSemana = new Date(`${data}T12:00:00`).getDay();
+    db.prepare('UPDATE disponibilidade SET ativo=0 WHERE oficina_id=? AND dia_semana=?').run(OFICINA, diaDaSemana);
+    try {
+      const { dias } = agendamentoService.montarCalendario(OFICINA, data.substring(0, 7));
+      expect(dias.find((d) => d.data === data)?.situacao).toBe('fechado');
+    } finally {
+      db.prepare('UPDATE disponibilidade SET ativo=1 WHERE oficina_id=? AND dia_semana=?').run(OFICINA, diaDaSemana);
+    }
+
+    const ontem = dataDaqui(-1);
+    const { dias } = agendamentoService.montarCalendario(OFICINA, ontem.substring(0, 7));
+    expect(dias.find((d) => d.data === ontem)?.situacao).toBe('passado');
+  });
+
+  it('recusa mês em formato inválido', () => {
+    expect(erroDe(() => agendamentoService.montarCalendario(OFICINA, '2026-13')).status).toBe(400);
+    expect(erroDe(() => agendamentoService.montarCalendario(OFICINA, undefined)).status).toBe(400);
   });
 });

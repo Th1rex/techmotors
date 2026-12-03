@@ -9,6 +9,7 @@ import db from '../config/database';
 import { AppError, comMensagemDeFalha } from '../errors/AppError';
 import { gerarToken, AuthUser } from '../middleware/auth';
 import { cpfValido, cnpjValido, normalizarCpf, normalizarCnpj } from '../utils/documentos';
+import { MENSAGEM_UF_INVALIDA, normalizarUf, ufValida } from '../utils/enderecos';
 
 // Regras de autenticação e conta: login, cadastro de cliente/oficina, perfil,
 // foto de perfil e recuperação de senha.
@@ -157,7 +158,7 @@ export async function login(email?: string, senha?: string) {
  *
  * @param dados - Dados cadastrais do cliente ou da oficina, incluindo credenciais e aceite dos Termos de Uso.
  * @returns Objeto contendo o token JWT inicial da sessão e o resumo da conta recém-criada.
- * @throws {AppError} 400 em erros de validação ou e-mail existente; 409/500 se CPF/CNPJ violarem unicidade.
+ * @throws {AppError} 400 em erros de validação (inclusive UF fora das 27 siglas) ou e-mail existente; 409/500 se CPF/CNPJ violarem unicidade.
  */
 export async function cadastrar(dados: DadosCadastro) {
   const {
@@ -193,6 +194,8 @@ export async function cadastrar(dados: DadosCadastro) {
   } else if (tipo === 'oficina') {
     if (typeof cnpj !== 'string' || !cnpjValido(cnpj)) erros.push('CNPJ inválido.');
     if (!nome_fantasia) erros.push('Nome fantasia obrigatório.');
+    // A UF vem de uma lista suspensa na tela; chamadas diretas à API também precisam usar uma das 27 siglas.
+    if (!ufValida(uf)) erros.push(MENSAGEM_UF_INVALIDA);
   } else {
     erros.push('Tipo de cadastro inválido.');
   }
@@ -227,7 +230,7 @@ export async function cadastrar(dados: DadosCadastro) {
           numero || '',
           bairro || '',
           cidade || '',
-          uf || 'DF',
+          normalizarUf(uf),
           cep || '',
           'pendente'
         );
@@ -344,13 +347,15 @@ export function removerFoto(usuarioId: number): void {
  * @param tipo - Papel do usuário na plataforma (`'cliente'`, `'oficina'` ou `'admin'`).
  * @param dados - Novos dados cadastrais, credenciais para troca de senha e endereço da oficina.
  * @returns Objeto contendo os dados atualizados do usuário (`user`) e um novo token JWT (`token`).
- * @throws {AppError} 400 se o nome for inválido, a senha atual não conferir ou a nova senha for fraca.
+ * @throws {AppError} 400 se o nome for inválido, a UF da oficina não existir, a senha atual não conferir ou a nova senha for fraca.
  */
 export async function atualizarPerfil(usuarioId: number, tipo: string, dados: DadosPerfil) {
   const { nome, telefone, senha_atual, senha_nova, senha_nova2 } = dados;
 
   // Validações básicas
   if (!nome || nome.trim().length < 2) throw new AppError(400, 'Nome deve ter pelo menos 2 caracteres.');
+  // Valida a UF antes de gravar qualquer dado (só a oficina tem endereço; o bloco é gravado quando há nome fantasia).
+  if (tipo === 'oficina' && dados.nome_fantasia && !ufValida(dados.uf)) throw new AppError(400, MENSAGEM_UF_INVALIDA);
 
   // Se quer alterar senha, valida a atual
   if (senha_nova) {
@@ -387,7 +392,7 @@ export async function atualizarPerfil(usuarioId: number, tipo: string, dados: Da
         numero || '',
         bairro || '',
         cidade || '',
-        uf || 'DF',
+        normalizarUf(uf),
         cep || '',
         latitude || null,
         longitude || null,

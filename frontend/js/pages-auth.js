@@ -137,10 +137,12 @@ function renderCadastro(el, params) {
                   <div class="col-md-6"><label class="form-label">Razão Social</label><input id="cad-razao-social" class="form-control"></div>
                   <div class="col-md-8"><label class="form-label">Logradouro</label><input id="cad-logradouro" class="form-control"></div>
                   <div class="col-md-4"><label class="form-label">Número</label><input id="cad-numero" class="form-control"></div>
-                  <div class="col-md-5"><label class="form-label">Bairro</label><input id="cad-bairro" class="form-control"></div>
-                  <div class="col-md-4"><label class="form-label">Cidade</label><input id="cad-cidade" class="form-control" value="Brasília"></div>
-                  <div class="col-md-1"><label class="form-label">UF</label><input id="cad-uf" class="form-control" value="DF" maxlength="2"></div>
-                  <div class="col-md-2"><label class="form-label">CEP</label><input id="cad-cep" class="form-control"></div>
+                  <!-- Desktop: Bairro 4 + Cidade 3 + UF 2 + CEP 3 = 12 colunas, com espaço para a sigla e a seta da UF.
+                       Tablet (768-991px): o card é estreito e col-2 voltaria a cortar a UF, então usa duas linhas. -->
+                  <div class="col-md-6 col-lg-4"><label class="form-label">Bairro</label><input id="cad-bairro" class="form-control"></div>
+                  <div class="col-md-6 col-lg-3"><label class="form-label">Cidade</label><input id="cad-cidade" class="form-control" value="Brasília"></div>
+                  <div class="col-md-4 col-lg-2"><label class="form-label" for="cad-uf">UF</label>${htmlSelectUf('cad-uf', tipo === 'oficina')}</div>
+                  <div class="col-md-8 col-lg-3"><label class="form-label">CEP</label><input id="cad-cep" class="form-control"></div>
                 </div>
               </div>
               <div class="col-md-6"><label class="form-label">E-mail *</label><input type="email" id="cad-email" class="form-control" required></div>
@@ -173,6 +175,8 @@ function renderCadastro(el, params) {
 
   const campoCpf = document.getElementById('cad-cpf');
   const campoCnpj = document.getElementById('cad-cnpj');
+  // UF padrão do cadastro (o id "cad-uf" é o mesmo que o payload lê abaixo)
+  selecionarUf(document.getElementById('cad-uf'), 'DF');
   campoCpf.addEventListener('input', () => {
     campoCpf.value = formatarCpfCadastro(campoCpf.value);
     if (campoCpf.classList.contains('is-invalid')) validarDocumentoCadastro(campoCpf, validarCpfCadastro);
@@ -230,6 +234,7 @@ function renderCadastro(el, params) {
         validarDocumentoCadastro(campoCnpj, validarCnpjCadastro, true);
       }
       if (!body.nome_fantasia) errosLocal.push('Nome fantasia é obrigatório.');
+      if (!UFS_BRASIL.includes(body.uf)) errosLocal.push('Selecione a UF da oficina.');
     }
 
     if (errosLocal.length > 0) {
@@ -378,6 +383,8 @@ function alternarTipoCad(tipo) {
   document.getElementById('campo-cpf-wrap').style.display = tipo === 'cliente' ? '' : 'none';
   document.getElementById('campo-cnpj-wrap').style.display = tipo === 'oficina' ? '' : 'none';
   document.getElementById('campos-pj').style.display = tipo === 'oficina' ? '' : 'none';
+  // A UF só é obrigatória para oficina; oculta, não pode travar o envio do cadastro de pessoa física
+  document.getElementById('cad-uf').required = tipo === 'oficina';
   document.querySelectorAll('.nav-pills .nav-link').forEach((btn, i) => {
     btn.className = 'nav-link' + ((i === 0 && tipo === 'cliente') || (i === 1 && tipo === 'oficina') ? ' active bg-tm-primary' : '');
   });
@@ -449,8 +456,8 @@ async function renderPerfil(el) {
           <input id="perfil-cidade" class="form-control" value="${escapeHtml(extra.cidade || '')}">
         </div>
         <div class="col-md-2">
-          <label class="form-label">UF</label>
-          <input id="perfil-uf" class="form-control" value="${escapeHtml(extra.uf || 'DF')}" maxlength="2">
+          <label class="form-label" for="perfil-uf">UF</label>
+          ${htmlSelectUf('perfil-uf')}
         </div>
         <div class="col-md-3">
           <label class="form-label">CEP</label>
@@ -561,6 +568,9 @@ async function renderPerfil(el) {
           </div>
         </div>
       </div>`;
+
+    // UF salva da oficina (ou DF, como antes, quando ainda não informada)
+    if (isOficina) selecionarUf(document.getElementById('perfil-uf'), extra.uf || 'DF');
 
     // Upload de foto
     document.getElementById('perfil-foto-input')?.addEventListener('change', async function() {

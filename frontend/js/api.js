@@ -1,7 +1,7 @@
 /**
  * Funções compartilhadas por todas as telas: chamada à API REST com o token JWT (guardado no
  * localStorage e enviado no cabeçalho Authorization), sessão do usuário, download de CSV e utilidades
- * de interface (formatação de moeda, data e status, escape de HTML contra XSS e mensagens toast).
+ * de interface (formatação de moeda, data e status, lista de UFs, escape de HTML contra XSS e mensagens toast).
  */
 // API Helper - TechMotors Frontend
 const API_BASE = '/api';
@@ -173,6 +173,57 @@ function fmtData(d) {
   if (!d) return '';
   const dt = new Date(d);
   return dt.toLocaleDateString('pt-BR') + ' ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Formata uma data `AAAA-MM-DD` (com ou sem hora) no padrão brasileiro `dd/mm/aaaa`, acrescentando
+ * ` às HH:mm` quando houver hora (ex.: `08/12/2026 às 10:00`). Lê o texto direto, sem `new Date`,
+ * para a data não mudar de dia por causa do fuso. É o formato único de data das telas e avisos.
+ *
+ * @param {string} data Data `AAAA-MM-DD` (aceita também `AAAA-MM-DD HH:MM[:SS]` e `AAAA-MM-DDTHH:MM`).
+ * @param {string} [hora] Hora `HH:MM`; sem ela, usa a hora contida em `data`, se houver.
+ * @returns {string} Data no formato `dd/mm/aaaa` (com ` às HH:mm` quando houver hora) ou o texto original.
+ */
+function fmtDataBR(data, hora) {
+  const partes = /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T]([0-9]{2}:[0-9]{2}))?/.exec(String(data || ''));
+  if (!partes) return data ? String(data) : '';
+  const [, ano, mes, dia, horaDaData] = partes;
+  const horaFinal = String(hora || horaDaData || '').substring(0, 5);
+  return `${dia}/${mes}/${ano}${horaFinal ? ` às ${horaFinal}` : ''}`;
+}
+
+/**
+ * Siglas das 26 UFs e do Distrito Federal para as listas suspensas de UF (cadastro de oficina e perfil).
+ * O back-end valida contra a mesma lista (backend/src/utils/enderecos.ts).
+ */
+const UFS_BRASIL = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA',
+  'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+
+/**
+ * Gera o HTML da lista suspensa de UF: a primeira opção vazia ("UF") e as 27 siglas de `UFS_BRASIL`.
+ * O valor inicial é aplicado depois com `selecionarUf` (equivale a `select.value = 'DF'`).
+ *
+ * @param {string} id Atributo `id` do `<select>` (o mesmo que o formulário lê ao montar o payload).
+ * @param {boolean} [obrigatorio=true] Se `true`, marca o campo como `required`.
+ * @returns {string} HTML do `<select class="form-select">`.
+ */
+function htmlSelectUf(id, obrigatorio = true) {
+  const opcoes = UFS_BRASIL.map(uf => `<option value="${uf}">${uf}</option>`).join('');
+  return `<select id="${id}" class="form-select" ${obrigatorio ? 'required' : ''}><option value="">UF</option>${opcoes}</select>`;
+}
+
+/**
+ * Seleciona na lista suspensa a UF informada (valor padrão ou salvo no perfil). Siglas fora da lista
+ * deixam a opção vazia "UF" selecionada, obrigando o usuário a escolher.
+ *
+ * @param {HTMLSelectElement|null} select Lista suspensa gerada por `htmlSelectUf`.
+ * @param {string|null|undefined} uf Sigla a selecionar (aceita minúsculas e espaços).
+ * @returns {void}
+ */
+function selecionarUf(select, uf) {
+  if (!select) return;
+  const sigla = String(uf || '').trim().toUpperCase();
+  select.value = UFS_BRASIL.includes(sigla) ? sigla : '';
 }
 
 /**

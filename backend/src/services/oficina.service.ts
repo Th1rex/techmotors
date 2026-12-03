@@ -2,6 +2,7 @@ import db from '../config/database';
 import { AppError } from '../errors/AppError';
 import { gerarCsv, CsvValue } from '../utils/csv';
 import { hoje, mesAtual } from '../utils/datas';
+import { MENSAGEM_UF_INVALIDA, normalizarUf, ufValida } from '../utils/enderecos';
 
 // Regras da oficina: aprovação, perfil, serviços próprios, disponibilidade semanal,
 // bloqueios de datas, métricas (painel e CSV) e notificações.
@@ -110,14 +111,16 @@ export function buscarPerfil(oficinaId: number) {
  * @param oficinaId - ID do usuário correspondente à oficina.
  * @param dados - Novos dados de perfil e endereço da oficina.
  * @returns Não retorna valor.
+ * @throws {AppError} 400 se a UF não for uma das 27 siglas de estado.
  * @throws {Error} Caso ocorra falha nas instruções de atualização no banco de dados.
  */
 export function atualizarPerfil(oficinaId: number, dados: DadosPerfilOficina): void {
   const { nome, telefone, nome_fantasia, razao_social, logradouro, numero, bairro, cidade, uf, cep } = dados;
+  if (!ufValida(uf)) throw new AppError(400, MENSAGEM_UF_INVALIDA);
   db.prepare('UPDATE usuarios SET nome=?, telefone=? WHERE id=?').run(nome, telefone, oficinaId);
   db.prepare(
     'UPDATE oficinas SET nome_fantasia=?, razao_social=?, logradouro=?, numero=?, bairro=?, cidade=?, uf=?, cep=? WHERE usuario_id=?'
-  ).run(nome_fantasia, razao_social, logradouro, numero, bairro, cidade, uf, cep, oficinaId);
+  ).run(nome_fantasia, razao_social, logradouro, numero, bairro, cidade, normalizarUf(uf), cep, oficinaId);
 }
 
 // ─── DISPONIBILIDADE E BLOQUEIOS ────────────────────

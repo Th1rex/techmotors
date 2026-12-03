@@ -10,18 +10,39 @@
 
 // Geolocalização
 let userLocation = { lat: null, lng: null };
+// Resultado do último pedido de localização: 'ativa', 'negada' (o usuário recusou), 'indisponivel' ou 'sem_resposta'
+let situacaoLocalizacao = null;
+// Redesenha a tela atual quando a localização chega depois do prazo de espera
+// (ex.: cliente recém-cadastrado que demora a responder ao pedido de permissão do navegador)
+let aoReceberLocalizacaoTardia = null;
 
 /**
  * Obtém a posição geográfica atual do cliente via Geolocation API do navegador para priorizar oficinas próximas.
+ * Não deixa a tela presa no "carregando": se o navegador não responder em 8 segundos (pedido de permissão
+ * ainda aberto), segue sem localização; se ela chegar depois, chama `aoReceberLocalizacaoTardia`.
  *
  * @returns {Promise<{lat: number|null, lng: number|null}|null>} Coordenadas capturadas do usuário ou `null` caso indisponível/negado.
  */
 function obterLocalizacao() {
   return new Promise((resolve) => {
-    if (!navigator.geolocation) { resolve(null); return; }
+    if (!navigator.geolocation) { situacaoLocalizacao = 'indisponivel'; resolve(null); return; }
+    let respondido = false;
+    const responder = (valor) => { if (!respondido) { respondido = true; resolve(valor); } };
+    const espera = setTimeout(() => { situacaoLocalizacao = 'sem_resposta'; responder(null); }, 8000);
     navigator.geolocation.getCurrentPosition(
-      (pos) => { userLocation.lat = pos.coords.latitude; userLocation.lng = pos.coords.longitude; resolve(userLocation); },
-      () => resolve(null),
+      (pos) => {
+        clearTimeout(espera);
+        userLocation.lat = pos.coords.latitude;
+        userLocation.lng = pos.coords.longitude;
+        situacaoLocalizacao = 'ativa';
+        if (respondido && aoReceberLocalizacaoTardia) aoReceberLocalizacaoTardia();
+        responder(userLocation);
+      },
+      (erro) => {
+        clearTimeout(espera);
+        situacaoLocalizacao = erro && erro.code === 1 ? 'negada' : 'indisponivel';
+        responder(null);
+      },
       { timeout: 5000 }
     );
   });
@@ -167,6 +188,12 @@ async function renderClienteHome(el) {
     e.preventDefault();
     navegarPara('cliente-busca', { q: document.getElementById('busca-home-q').value });
   });
+
+  // Permissão concedida depois do prazo: troca "Oficinas em destaque" por "Oficinas próximas"
+  aoReceberLocalizacaoTardia = userLocation.lat ? null : () => {
+    aoReceberLocalizacaoTardia = null;
+    if (currentPage === 'cliente-home') renderClienteHome(el).catch(() => {});
+  };
 }
 
 // ─── BUSCA ──────────────────────────────────────────
@@ -182,6 +209,7 @@ async function renderClienteHome(el) {
 async function renderClienteBusca(el, params) {
   el.innerHTML = '<div class="loading">Buscando oficinas...</div>';
   const q = params.get('q') || '', categoria = params.get('categoria') || '', cidade = params.get('cidade') || '';
+  // Primeiro acesso (ex.: cliente recém-cadastrado, sem filtros): pede a localização para já listar por distância
   if (!userLocation.lat) await obterLocalizacao();
   const locQuery = userLocation.lat ? `&lat=${userLocation.lat}&lng=${userLocation.lng}` : '';
 
@@ -232,12 +260,35 @@ async function renderClienteBusca(el, params) {
         <div class="col-md-2"><button class="btn btn-tm-primary w-100"><i class="bi bi-search"></i> Filtrar</button></div>
       </form>
     </div>
+    ${userLocation.lat ? '' : `
+    <div class="alert alert-warning d-flex flex-wrap align-items-center gap-2 py-2 mb-3" role="status">
+      <i class="bi bi-geo-alt"></i>
+      <span class="flex-grow-1">Ative a localização para ver as oficinas mais próximas</span>
+      <button type="button" class="btn btn-sm btn-outline-dark" id="btn-ativar-localizacao"><i class="bi bi-crosshair"></i> Usar minha localização</button>
+    </div>`}
     <p class="text-muted small mb-3">${data.oficinas.length} resultado(s) ${userLocation.lat ? '· ordenados por proximidade' : ''}</p>
     <div class="row g-3">${oficinasHtml}</div>`;
 
   document.getElementById('form-busca').addEventListener('submit', (e) => {
     e.preventDefault();
     navegarPara('cliente-busca', { q: document.getElementById('busca-q').value, categoria: document.getElementById('busca-cat').value, cidade: document.getElementById('busca-cidade').value });
+  });
+
+  // Sem localização: a lista fica na ordem normal (nota) e é refeita por distância assim que a localização chegar
+  const refazerBusca = () => renderClienteBusca(el, params).catch(err => showToast(err.error || 'Erro ao buscar oficinas', 'error'));
+  aoReceberLocalizacaoTardia = userLocation.lat ? null : () => {
+    aoReceberLocalizacaoTardia = null;
+    if (currentPage === 'cliente-busca') refazerBusca();
+  };
+  document.getElementById('btn-ativar-localizacao')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    await obterLocalizacao();
+    if (userLocation.lat) { refazerBusca(); return; }
+    btn.disabled = false;
+    showToast(situacaoLocalizacao === 'negada'
+      ? 'A localização está bloqueada para este site. Libere o acesso nas configurações do navegador e tente de novo.'
+      : 'Não foi possível obter sua localização.', 'warning');
   });
 }
 
@@ -481,12 +532,15 @@ let agendaState = { oficina_id: null, servico_ids: [], data: '', hora: '', veicu
  */
 async function renderClienteAgendar(el, params) {
   const oficina_id = params.get('oficina_id') || agendaState.oficina_id;
-  const passo = parseInt(params.get('passo') || '1');
+  const passoPedido = parseInt(params.get('passo') || '1');
   agendaState.oficina_id = oficina_id;
 
   el.innerHTML = '<div class="loading">Carregando...</div>';
-  const oData = await api(`/cliente/oficina/${oficina_id}`);
+  const [oData, vData] = await Promise.all([api(`/cliente/oficina/${oficina_id}`), api('/cliente/veiculos')]);
   const oficina = oData.oficina;
+  const veiculos = vData.veiculos;
+  // Veículo obrigatório: sem nenhum cadastrado, o assistente fica no passo 1 com a escolha do serviço bloqueada
+  const passo = veiculos.length ? passoPedido : 1;
 
   const passos = [1,2,3,4].map((n, i) => {
     const titulos = ['Serviço','Agenda','Veículo','Confirmar'];
@@ -494,10 +548,10 @@ async function renderClienteAgendar(el, params) {
   }).join('');
 
   let content = '';
-  if (passo === 1) content = await renderAgendarPasso1(oficina_id, oData.servicos);
+  if (passo === 1) content = await renderAgendarPasso1(oficina_id, oData.servicos, veiculos.length > 0);
   else if (passo === 2) content = await renderAgendarPasso2(oficina_id);
-  else if (passo === 3) content = await renderAgendarPasso3(oficina_id);
-  else if (passo === 4) content = await renderAgendarPasso4(oficina_id, oficina);
+  else if (passo === 3) content = await renderAgendarPasso3(oficina_id, veiculos);
+  else if (passo === 4) content = await renderAgendarPasso4(oficina_id, oficina, veiculos);
 
   el.innerHTML = `
     <div class="d-flex align-items-center gap-2 mb-3">
@@ -509,19 +563,40 @@ async function renderClienteAgendar(el, params) {
 }
 
 /**
+ * Gera o aviso exibido quando o cliente não tem veículo cadastrado, com o botão que leva ao cadastro
+ * de veículo e, depois de salvar, volta para o agendamento desta oficina (`voltar_oficina`).
+ *
+ * @param {string|number} oficina_id - Identificador da oficina do agendamento em andamento.
+ * @returns {string} HTML do alerta.
+ */
+function htmlAvisoSemVeiculo(oficina_id) {
+  return `
+    <div class="alert alert-warning d-flex flex-wrap align-items-center gap-3 mb-3" role="alert">
+      <i class="bi bi-car-front fs-4"></i>
+      <div class="flex-grow-1">
+        <strong>Cadastre um veículo antes de agendar um serviço</strong>
+        <div class="small">Depois do cadastro, você volta direto para este agendamento.</div>
+      </div>
+      <a href="#cliente-veiculos?voltar_oficina=${encodeURIComponent(oficina_id)}" class="btn btn-tm-primary btn-sm"><i class="bi bi-plus-circle"></i> Cadastrar veículo</a>
+    </div>`;
+}
+
+/**
  * Renderiza o Passo 1 do wizard de agendamento: seleção múltipla de serviços oferecidos pela oficina.
+ * Sem veículo cadastrado, os serviços aparecem bloqueados junto com o aviso para cadastrar um veículo.
  *
  * @param {string|number} oficina_id - Identificador da oficina escolhida.
  * @param {Array<Object>} servicos - Lista de serviços disponíveis na oficina com preço e duração.
+ * @param {boolean} temVeiculo - Se o cliente já tem pelo menos um veículo cadastrado.
  * @returns {Promise<string>} HTML do passo 1 do wizard.
  */
-async function renderAgendarPasso1(oficina_id, servicos) {
+async function renderAgendarPasso1(oficina_id, servicos, temVeiculo) {
   const html = servicos.map(s => {
     let preco = s.preco_modalidade==='fixo' ? fmtMoney(s.preco) : s.preco_modalidade==='a_partir_de' ? 'A partir de '+fmtMoney(s.preco) : 'Sob orçamento';
-    const checked = agendaState.servico_ids.includes(s.servico_id);
+    const checked = temVeiculo && agendaState.servico_ids.includes(s.servico_id);
     return `<div class="col-md-6">
-      <label class="servico-card border rounded p-3 d-flex align-items-start gap-3 w-100 ${checked?'selecionado':''}">
-        <input type="checkbox" class="servico-check form-check-input mt-1 flex-shrink-0" value="${s.servico_id}" ${checked?'checked':''}>
+      <label class="servico-card border rounded p-3 d-flex align-items-start gap-3 w-100 ${checked?'selecionado':''} ${temVeiculo?'':'bloqueado'}">
+        <input type="checkbox" class="servico-check form-check-input mt-1 flex-shrink-0" value="${s.servico_id}" ${checked?'checked':''} ${temVeiculo?'':'disabled'}>
         <div class="flex-grow-1">
           <strong>${escapeHtml(s.servico_nome)}</strong>
           <div class="d-flex justify-content-between align-items-center mt-1">
@@ -538,6 +613,7 @@ async function renderAgendarPasso1(oficina_id, servicos) {
       chk.addEventListener('change', function() { this.closest('label').classList.toggle('selecionado', this.checked); });
     });
     document.getElementById('btn-passo1')?.addEventListener('click', () => {
+      if (!temVeiculo) { showToast('Cadastre um veículo antes de agendar um serviço.', 'warning'); return; }
       const sel = [...document.querySelectorAll('.servico-check:checked')].map(c => parseInt(c.value));
       if (!sel.length) { showToast('Selecione pelo menos um serviço.', 'warning'); return; }
       agendaState.servico_ids = sel;
@@ -547,65 +623,232 @@ async function renderAgendarPasso1(oficina_id, servicos) {
 
   return `
     <div class="card p-4">
+      ${temVeiculo ? '' : htmlAvisoSemVeiculo(oficina_id)}
       <h6 class="fw-bold mb-1">Selecione os serviços</h6>
       <p class="text-muted small mb-3">Escolha um ou mais serviços para agendar</p>
       <div class="row g-2 mb-3">${html}</div>
-      <button id="btn-passo1" class="btn btn-tm-primary">Continuar <i class="bi bi-arrow-right"></i></button>
+      <button id="btn-passo1" class="btn btn-tm-primary" ${temVeiculo?'':'disabled'}>Continuar <i class="bi bi-arrow-right"></i></button>
+    </div>`;
+}
+
+// Nomes dos meses para o cabeçalho do calendário do agendamento
+const NOMES_MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+/**
+ * Monta a data local (`AAAA-MM-DD`) daqui a N dias com o relógio do navegador, sem converter para UTC
+ * (com `toISOString`, depois das 21h o "amanhã" viraria depois de amanhã).
+ *
+ * @param {number} dias - Quantidade de dias a somar a hoje.
+ * @returns {string} Data no formato `AAAA-MM-DD`.
+ */
+function dataLocalDaqui(dias) {
+  const d = new Date();
+  d.setDate(d.getDate() + dias);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Soma (ou subtrai) meses a um mês no formato `AAAA-MM`.
+ *
+ * @param {string} mes - Mês de referência.
+ * @param {number} quantidade - Meses a somar (negativo para voltar).
+ * @returns {string} Novo mês no formato `AAAA-MM`.
+ */
+function somarMeses(mes, quantidade) {
+  const [ano, numero] = mes.split('-').map(Number);
+  const d = new Date(ano, numero - 1 + quantidade, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Gera o calendário do mês para o passo 2: dias livres em branco, dias bloqueados pela oficina em
+ * vermelho (o motivo aparece ao passar o mouse e ao clicar) e dias sem atendimento ou passados em cinza.
+ *
+ * @param {{mes: string, dias: Array<{data: string, situacao: string, motivo: string|null}>}} calendario - Resposta de `/cliente/calendario`.
+ * @param {string} dataSelecionada - Data escolhida (`AAAA-MM-DD`).
+ * @param {string} mesMinimo - Mês atual (`AAAA-MM`): não deixa voltar para meses passados.
+ * @returns {string} HTML do calendário.
+ */
+function htmlCalendarioAgendamento(calendario, dataSelecionada, mesMinimo) {
+  const [ano, mes] = calendario.mes.split('-').map(Number);
+  const vazios = '<span class="cal-vazio"></span>'.repeat(new Date(ano, mes - 1, 1).getDay());
+  const descricao = { livre: 'Disponível', fechado: 'A oficina não atende neste dia', passado: 'Data já passou' };
+  const dias = calendario.dias.map(d => {
+    const texto = d.situacao === 'bloqueado' ? `Dia indisponível${d.motivo ? ' — Motivo: ' + d.motivo : ''}` : descricao[d.situacao];
+    const inativo = d.situacao === 'fechado' || d.situacao === 'passado';
+    return `<button type="button" class="cal-dia cal-dia-${d.situacao}${d.data === dataSelecionada ? ' selecionado' : ''}" data-data="${d.data}" title="${escapeAttr(texto)}" aria-label="${fmtDataBR(d.data)}: ${escapeAttr(texto)}" ${inativo ? 'disabled' : ''}>${Number(d.data.substring(8))}</button>`;
+  }).join('');
+  return `
+    <div class="cal-cabecalho">
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-cal-mes="-1" aria-label="Mês anterior" ${calendario.mes <= mesMinimo ? 'disabled' : ''}><i class="bi bi-chevron-left"></i></button>
+      <strong>${NOMES_MESES[mes - 1]} de ${ano}</strong>
+      <button type="button" class="btn btn-sm btn-outline-secondary" data-cal-mes="1" aria-label="Próximo mês"><i class="bi bi-chevron-right"></i></button>
+    </div>
+    <div class="cal-grade">
+      ${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(letra => `<span class="cal-semana">${letra}</span>`).join('')}
+      ${vazios}${dias}
+    </div>
+    <div class="cal-legenda">
+      <span><i class="cal-amostra cal-amostra-livre"></i> Disponível</span>
+      <span><i class="cal-amostra cal-amostra-bloqueado"></i> Bloqueado pela oficina</span>
+      <span><i class="cal-amostra cal-amostra-fechado"></i> Sem atendimento</span>
     </div>`;
 }
 
 /**
- * Renderiza o Passo 2 do wizard de agendamento: escolha da data e consulta de slots de horários livres na oficina.
+ * Gera o aviso de dia bloqueado pela oficina, com o motivo que ela cadastrou (ou só "Dia indisponível").
+ *
+ * @param {string} data - Data bloqueada (`AAAA-MM-DD`).
+ * @param {string|null} motivo - Motivo do bloqueio.
+ * @returns {string} HTML do alerta.
+ */
+function htmlDiaBloqueado(data, motivo) {
+  return `
+    <div class="alert alert-danger mb-0" role="status">
+      <i class="bi bi-calendar-x"></i> <strong>${fmtDataBR(data)} — Dia indisponível.</strong>
+      <div class="small mt-1">${motivo ? `Motivo: ${escapeHtml(motivo)}` : 'A oficina bloqueou a agenda neste dia. Escolha outra data.'}</div>
+    </div>`;
+}
+
+/**
+ * Gera os horários do dia escolhido: em branco os disponíveis (clicáveis) e em vermelho os
+ * indisponíveis (já ocupados ou bloqueados pela oficina), que não podem ser escolhidos.
+ *
+ * @param {Object|null} dia - Dia do calendário (`data`, `situacao`, `motivo`).
+ * @param {Object|null} grade - Resposta de `/cliente/horarios` (ou `null` enquanto carrega).
+ * @returns {string} HTML da área de horários.
+ */
+function htmlHorariosAgendamento(dia, grade) {
+  const vazio = (texto) => `<div class="text-center py-4 text-muted"><i class="bi bi-calendar-x" style="font-size:2rem"></i><p class="mt-2 small mb-0">${texto}</p></div>`;
+  if (!dia) return vazio('Escolha um dia no calendário.');
+  if (dia.situacao === 'bloqueado') return htmlDiaBloqueado(dia.data, dia.motivo);
+  if (dia.situacao === 'fechado') return vazio('A oficina não atende neste dia.');
+  if (dia.situacao === 'passado') return vazio('Esta data já passou.');
+  if (!grade) return '<div class="text-center py-4 text-muted small"><span class="spinner-border spinner-border-sm me-2"></span>Carregando horários...</div>';
+  if (grade.bloqueio_dia) return htmlDiaBloqueado(dia.data, grade.bloqueio_dia.motivo);
+  if (!grade.horarios.length) return vazio('Nenhum horário disponível neste dia');
+
+  const horarios = grade.horarios.map(h => {
+    if (h.situacao === 'livre') {
+      return `<button type="button" class="slot-horario${h.hora === agendaState.hora ? ' selecionado' : ''}" data-hora="${h.hora}">${h.hora}</button>`;
+    }
+    const texto = h.situacao === 'bloqueado' ? `Bloqueado pela oficina${h.motivo ? ': ' + h.motivo : ''}` : 'Horário já ocupado';
+    return `<span class="slot-horario slot-indisponivel" title="${escapeAttr(texto)}" aria-disabled="true">${h.hora}</span>`;
+  }).join('');
+  return `
+    <div class="small fw-semibold text-muted mb-1">${fmtDataBR(dia.data)}</div>
+    <div>${horarios}</div>
+    <div class="cal-legenda">
+      <span><i class="cal-amostra cal-amostra-livre"></i> Disponível</span>
+      <span><i class="cal-amostra cal-amostra-bloqueado"></i> Indisponível (ocupado ou bloqueado)</span>
+    </div>`;
+}
+
+/**
+ * Renderiza o Passo 2 do wizard de agendamento: calendário do mês (dias bloqueados pela oficina em
+ * vermelho, com o motivo) e horários do dia escolhido (brancos disponíveis, vermelhos indisponíveis).
+ * Trocar de dia ou de mês atualiza só o calendário e os horários, sem recarregar a tela.
  * Redireciona de volta ao Passo 1 caso nenhum serviço tenha sido selecionado no estado `agendaState`.
  *
  * @param {string|number} oficina_id - Identificador da oficina escolhida.
  * @returns {Promise<string>} HTML do passo 2 do wizard.
- * @throws {Error} Erro caso a consulta de disponibilidade (`/cliente/horarios`) falhe.
+ * @throws {Error} Erro caso a consulta ao calendário (`/cliente/calendario`) ou aos horários (`/cliente/horarios`) falhe.
  */
 async function renderAgendarPasso2(oficina_id) {
   if (!agendaState.servico_ids.length) { navegarPara('cliente-agendar', { oficina_id, passo:'1' }); return ''; }
+  const mesMinimo = dataLocalDaqui(0).substring(0, 7);
+  const dataJaEscolhida = Boolean(agendaState.data);
   // Define o dia seguinte como data padrão inicial caso o cliente ainda não tenha escolhido uma data
-  const dataSel = agendaState.data || new Date(Date.now()+86400000).toISOString().split('T')[0];
+  if (!agendaState.data) agendaState.data = dataLocalDaqui(1);
+
+  let calendario = await api(`/cliente/calendario?oficina_id=${oficina_id}&mes=${agendaState.data.substring(0, 7)}`);
+  // Sem data escolhida, começa no primeiro dia livre a partir de amanhã (pula bloqueios e dias sem atendimento)
+  if (!dataJaEscolhida) {
+    const primeiroLivre = calendario.dias.find(d => d.situacao === 'livre' && d.data >= agendaState.data);
+    if (primeiroLivre) agendaState.data = primeiroLivre.data;
+  }
+
   // DESVIO CONHECIDO (Quadro 66 do TCC): a consulta usa duracao=60 fixo, e não a soma das
   // durações dos serviços escolhidos no passo 1; para serviços longos, o servidor pode recusar com 422.
-  const slotsData = await api(`/cliente/horarios?oficina_id=${oficina_id}&data=${dataSel}&duracao=60`);
+  const buscarGrade = (data) => api(`/cliente/horarios?oficina_id=${oficina_id}&data=${data}&duracao=60`);
+  const diaDoCalendario = (data) => calendario.dias.find(d => d.data === data) || null;
+  let diaSelecionado = diaDoCalendario(agendaState.data);
+  let grade = diaSelecionado && diaSelecionado.situacao === 'livre' ? await buscarGrade(agendaState.data) : null;
+  // Horário escolhido antes (ao voltar do passo 3) só continua valendo se ainda estiver livre
+  if (!grade || !grade.slots.includes(agendaState.hora)) agendaState.hora = '';
 
-  const slotsHtml = slotsData.slots.length === 0
-    ? '<div class="text-center py-4 text-muted"><i class="bi bi-calendar-x" style="font-size:2rem"></i><p class="mt-2 small">Nenhum horário disponível neste dia</p></div>'
-    : slotsData.slots.map(h => `<span class="slot-horario" data-hora="${h}">${h}</span>`).join('');
+  // Contadores para descartar respostas atrasadas quando o cliente clica rápido em outro dia ou mês
+  let pedidoHorarios = 0, pedidoCalendario = 0;
+  const desenharCalendario = () => {
+    document.getElementById('agendar-calendario').innerHTML = htmlCalendarioAgendamento(calendario, agendaState.data, mesMinimo);
+  };
+  const desenharHorarios = () => {
+    document.getElementById('agendar-horarios').innerHTML = htmlHorariosAgendamento(diaSelecionado, grade);
+  };
+
+  async function selecionarDia(data) {
+    agendaState.data = data;
+    agendaState.hora = '';
+    diaSelecionado = diaDoCalendario(data);
+    grade = null;
+    desenharCalendario();
+    desenharHorarios();
+    if (!diaSelecionado || diaSelecionado.situacao !== 'livre') return;
+    const pedido = ++pedidoHorarios;
+    try {
+      const resposta = await buscarGrade(data);
+      if (pedido !== pedidoHorarios) return;
+      grade = resposta;
+      desenharHorarios();
+    } catch (err) { showToast(err.error || 'Erro ao carregar os horários', 'error'); }
+  }
+
+  async function mudarMes(quantidade) {
+    const pedido = ++pedidoCalendario;
+    try {
+      const resposta = await api(`/cliente/calendario?oficina_id=${oficina_id}&mes=${somarMeses(calendario.mes, quantidade)}`);
+      if (pedido !== pedidoCalendario) return;
+      calendario = resposta;
+      desenharCalendario();
+    } catch (err) { showToast(err.error || 'Erro ao carregar o calendário', 'error'); }
+  }
 
   setTimeout(() => {
-    document.querySelectorAll('.slot-horario').forEach(s => {
-      s.addEventListener('click', function() {
-        document.querySelectorAll('.slot-horario').forEach(x => x.classList.remove('selecionado'));
-        this.classList.add('selecionado');
-        agendaState.hora = this.dataset.hora;
-      });
+    const raiz = document.getElementById('agendar-passo2');
+    raiz?.addEventListener('click', (e) => {
+      const botaoMes = e.target.closest('[data-cal-mes]');
+      const dia = e.target.closest('.cal-dia[data-data]');
+      const horario = e.target.closest('button.slot-horario[data-hora]');
+      if (botaoMes) mudarMes(Number(botaoMes.dataset.calMes));
+      else if (dia && !dia.disabled) selecionarDia(dia.dataset.data);
+      else if (horario) {
+        agendaState.hora = horario.dataset.hora;
+        raiz.querySelectorAll('.slot-horario.selecionado').forEach(x => x.classList.remove('selecionado'));
+        horario.classList.add('selecionado');
+      }
     });
-    document.getElementById('agendar-data')?.addEventListener('change', function() { agendaState.data = this.value; navegarPara('cliente-agendar', { oficina_id, passo:'2' }); });
     document.getElementById('btn-passo2')?.addEventListener('click', () => {
-      if (!agendaState.hora) { showToast('Selecione um horário.', 'warning'); return; }
-      agendaState.data = dataSel;
+      if (!agendaState.data || !agendaState.hora) { showToast('Selecione um dia e um horário disponíveis.', 'warning'); return; }
       navegarPara('cliente-agendar', { oficina_id, passo: '3' });
     });
   }, 50);
 
   return `
-    <div class="card p-4">
+    <div class="card p-4" id="agendar-passo2">
       <h6 class="fw-bold mb-3">Escolha data e horário</h6>
-      <div class="row g-3 mb-3">
-        <div class="col-md-4">
-          <label class="form-label">Data</label>
-          <input type="date" id="agendar-data" class="form-control" min="${new Date().toISOString().split('T')[0]}" value="${dataSel}">
+      <div class="row g-4 mb-3">
+        <div class="col-lg-5">
+          <div class="form-label">Data</div>
+          <div id="agendar-calendario" class="agenda-calendario">${htmlCalendarioAgendamento(calendario, agendaState.data, mesMinimo)}</div>
         </div>
-        <div class="col-md-8">
-          <label class="form-label">Horários disponíveis</label>
-          <div class="p-3 rounded-3" style="background:var(--tm-gray-50)">${slotsHtml}</div>
+        <div class="col-lg-7">
+          <div class="form-label">Horários</div>
+          <div id="agendar-horarios" class="p-3 rounded-3" style="background:var(--tm-gray-50)">${htmlHorariosAgendamento(diaSelecionado, grade)}</div>
         </div>
       </div>
       <div class="d-flex gap-2">
         <a href="#cliente-agendar?oficina_id=${oficina_id}&passo=1" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i></a>
-        <button id="btn-passo2" class="btn btn-tm-primary" ${!slotsData.slots.length?'disabled':''}>Continuar <i class="bi bi-arrow-right"></i></button>
+        <button id="btn-passo2" class="btn btn-tm-primary">Continuar <i class="bi bi-arrow-right"></i></button>
       </div>
     </div>`;
 }
@@ -614,16 +857,13 @@ async function renderAgendarPasso2(oficina_id) {
  * Renderiza o Passo 3 do wizard de agendamento: seleção do veículo do cliente que receberá o atendimento.
  *
  * @param {string|number} oficina_id - Identificador da oficina escolhida.
- * @returns {Promise<string>} HTML do passo 3 do wizard ou estado vazio solicitando cadastro de veículo.
- * @throws {Error} Erro caso a listagem de veículos (`/cliente/veiculos`) falhe.
+ * @param {Array<Object>} veiculos - Veículos do cliente (carregados em `renderClienteAgendar`).
+ * @returns {Promise<string>} HTML do passo 3 do wizard ou aviso solicitando cadastro de veículo.
  */
-async function renderAgendarPasso3(oficina_id) {
-  const vData = await api('/cliente/veiculos');
-  if (!vData.veiculos.length) {
-    return `<div class="card p-4"><div class="empty-state"><i class="bi bi-car-front"></i><p>Nenhum veículo cadastrado</p><a href="#cliente-veiculos" class="btn btn-tm-primary mt-2">Cadastrar veículo</a></div></div>`;
-  }
+async function renderAgendarPasso3(oficina_id, veiculos) {
+  if (!veiculos.length) return `<div class="card p-4">${htmlAvisoSemVeiculo(oficina_id)}</div>`;
 
-  const html = vData.veiculos.map(v => `
+  const html = veiculos.map(v => `
     <div class="col-md-6">
       <label class="veiculo-card d-flex align-items-center gap-3 w-100" style="cursor:pointer">
         <input type="radio" name="veiculo" value="${v.id}" class="veiculo-radio d-none">
@@ -670,12 +910,12 @@ async function renderAgendarPasso3(oficina_id) {
  *
  * @param {string|number} oficina_id - Identificador da oficina escolhida.
  * @param {Object} oficina - Dados cadastrais da oficina para exibição no resumo.
+ * @param {Array<Object>} veiculos - Veículos do cliente (carregados em `renderClienteAgendar`).
  * @returns {Promise<string>} HTML do passo 4 do wizard.
- * @throws {Error} Erro caso a busca de veículos ou o envio da solicitação (`POST /cliente/agendar`) falhe.
+ * @throws {Error} Erro caso o envio da solicitação (`POST /cliente/agendar`) falhe.
  */
-async function renderAgendarPasso4(oficina_id, oficina) {
-  const vData = await api('/cliente/veiculos');
-  const v = vData.veiculos.find(x => x.id === agendaState.veiculo_id);
+async function renderAgendarPasso4(oficina_id, oficina, veiculos) {
+  const v = veiculos.find(x => x.id === agendaState.veiculo_id);
   const dataFmt = new Date(agendaState.data+'T12:00:00').toLocaleDateString('pt-BR', { weekday:'long', day:'numeric', month:'long' });
 
   setTimeout(() => {
@@ -838,6 +1078,9 @@ function validarPlaca(placa) {
 async function renderClienteVeiculos(el, veiculoEdicao = null) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
   const data = await api('/cliente/veiculos');
+  // Veio do agendamento (cliente sem veículo): depois de cadastrar, volta para a oficina que estava agendando
+  const voltarOficina = getHashParams().params.get('voltar_oficina');
+  const retornoAgendamento = /^[0-9]+$/.test(voltarOficina || '') ? voltarOficina : null;
 
   const veiculosHtml = data.veiculos.map(v => `
     <div class="col-md-6 col-lg-4">
@@ -869,7 +1112,14 @@ async function renderClienteVeiculos(el, veiculoEdicao = null) {
       </button>
     </div>
 
-    <div id="form-veiculo-card" class="card p-4 mb-4 ${data.veiculos.length && !veiculoEdicao ? 'd-none' : ''}">
+    ${retornoAgendamento ? `
+    <div class="alert alert-info d-flex flex-wrap align-items-center gap-2 small">
+      <i class="bi bi-info-circle"></i>
+      <span class="flex-grow-1">Cadastre seu veículo para continuar o agendamento.</span>
+      <a href="#cliente-agendar?oficina_id=${retornoAgendamento}">Voltar ao agendamento</a>
+    </div>` : ''}
+
+    <div id="form-veiculo-card" class="card p-4 mb-4 ${data.veiculos.length && !veiculoEdicao && !retornoAgendamento ? 'd-none' : ''}">
       <h6 class="fw-bold mb-1">${veiculoEdicao ? 'Editar Veículo' : 'Cadastrar Veículo'}</h6>
       <p class="text-muted small mb-3">Aceita placa antiga (ABC-1234) ou Mercosul (ABC1D23)</p>
       <form id="form-veiculo">
@@ -1005,6 +1255,11 @@ async function renderClienteVeiculos(el, veiculoEdicao = null) {
           tipo: tipo
         }
       });
+      if (retornoAgendamento && !veiculoEdicao) {
+        showToast('Veículo cadastrado! Continue o seu agendamento.', 'success');
+        navegarPara('cliente-agendar', { oficina_id: retornoAgendamento });
+        return;
+      }
       showToast(veiculoEdicao ? 'Veículo atualizado com sucesso!' : 'Veículo cadastrado com sucesso!', 'success');
       await renderClienteVeiculos(el);
     } catch (err) {

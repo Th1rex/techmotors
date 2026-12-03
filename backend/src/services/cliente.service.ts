@@ -109,7 +109,8 @@ export function carregarHome(lat: number, lng: number) {
 
 /**
  * Pesquisa oficinas aprovadas e ativas filtrando por termo livre (nome fantasia ou nome do serviço), categoria e cidade,
- * ordenando por proximidade geográfica quando há coordenadas válidas ou por nota média, e anexando prévia de até 3 serviços.
+ * ordenando por proximidade geográfica quando há coordenadas válidas (oficinas sem localização cadastrada vão para o fim)
+ * ou por nota média, e anexando prévia de até 3 serviços.
  *
  * @param filtros - Critérios de busca (`q`, `categoria`, `cidade`, `lat`, `lng`).
  * @returns Objeto com a lista desduplicada de `oficinas` (com `servicos_preview`) e as `categorias` ativas.
@@ -128,13 +129,16 @@ export function buscarOficinas(filtros: FiltrosBusca) {
                LEFT JOIN catalogo_servicos cs ON cs.id=os.servico_id AND cs.ativo=1
                WHERE o.status_aprovacao='aprovada' AND u.status='ativo'`;
   const params: any[] = [];
-  if (!isNaN(lat) && !isNaN(lng)) {
+  if (isFinite(lat) && isFinite(lng)) {
     // Calcula distância quadrática em relação às coordenadas do usuário para ordenar da mais próxima à mais distante.
     sql = sql.replace(
       'SELECT DISTINCT o.*, u.nome, u.telefone',
-      `SELECT DISTINCT o.*, u.nome, u.telefone, ((o.latitude - ${lat}) * (o.latitude - ${lat}) + (o.longitude - ${lng}) * (o.longitude - ${lng})) AS dist`
+      'SELECT DISTINCT o.*, u.nome, u.telefone, ((o.latitude - ?) * (o.latitude - ?) + (o.longitude - ?) * (o.longitude - ?)) AS dist'
     );
-    sql += ' ORDER BY dist ASC';
+    params.push(lat, lat, lng, lng);
+    // Oficinas sem latitude/longitude têm distância NULL, que o SQLite coloca antes de qualquer número:
+    // "dist IS NULL" manda essas oficinas para o fim da lista, depois das que têm localização.
+    sql += ' ORDER BY dist IS NULL, dist ASC, o.nota_media DESC';
   } else {
     sql += ' ORDER BY o.nota_media DESC';
   }

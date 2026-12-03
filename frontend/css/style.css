@@ -328,6 +328,53 @@ h1 { font-weight: 800; }
   color: #fff;
   box-shadow: 0 2px 8px rgba(30,64,175,.25);
 }
+/* Horário indisponível (já ocupado ou bloqueado pela oficina): vermelho e não clicável */
+.slot-horario.slot-indisponivel,
+.slot-horario.slot-indisponivel:hover {
+  background: var(--tm-danger);
+  border-color: var(--tm-danger);
+  color: #fff;
+  cursor: not-allowed;
+  opacity: .85;
+}
+
+/* ── Calendário do agendamento: dias bloqueados pela oficina em vermelho ── */
+.cal-cabecalho { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+.cal-grade { display: grid; grid-template-columns: repeat(7, 1fr); gap: .3rem; }
+.cal-semana { text-align: center; font-size: .72rem; font-weight: 600; color: var(--tm-gray-500); }
+.cal-dia {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.4rem;
+  padding: 0;
+  border: 1.5px solid var(--tm-gray-200);
+  border-radius: var(--radius-sm);
+  background: var(--tm-white);
+  color: var(--tm-gray-700);
+  font-size: .85rem;
+  font-weight: 500;
+  transition: var(--transition-fast);
+}
+.cal-dia-livre:hover { border-color: var(--tm-primary-light); background: var(--tm-primary-50); color: var(--tm-primary); }
+.cal-dia-livre.selecionado { background: var(--tm-primary); border-color: var(--tm-primary); color: #fff; }
+.cal-dia-bloqueado { background: var(--tm-danger); border-color: var(--tm-danger); color: #fff; font-weight: 700; cursor: help; }
+.cal-dia-bloqueado:hover { filter: brightness(.9); }
+.cal-dia-bloqueado.selecionado { box-shadow: 0 0 0 3px var(--tm-danger-50), 0 0 0 5px var(--tm-danger); }
+.cal-dia-fechado, .cal-dia-passado { background: var(--tm-gray-100); color: var(--tm-gray-400); cursor: not-allowed; }
+.cal-legenda { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin-top: .6rem; font-size: .75rem; color: var(--tm-gray-500); }
+.cal-amostra {
+  display: inline-block;
+  width: .8rem;
+  height: .8rem;
+  margin-right: .2rem;
+  border: 1.5px solid var(--tm-gray-300);
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.cal-amostra-livre { background: var(--tm-white); }
+.cal-amostra-bloqueado { background: var(--tm-danger); border-color: var(--tm-danger); }
+.cal-amostra-fechado { background: var(--tm-gray-100); border-color: var(--tm-gray-200); }
 
 /* ── Avaliação / Estrelas ── */
 .estrelas { color: #f59e0b; letter-spacing: 1px; }
@@ -410,6 +457,9 @@ h1 { font-weight: 800; }
   box-shadow: 0 0 0 3px rgba(30,64,175,.1);
 }
 .servico-card.selecionado strong { color: var(--tm-primary); }
+/* Cliente sem veículo: serviços visíveis, mas bloqueados até cadastrar um veículo */
+.servico-card.bloqueado { opacity: .55; cursor: not-allowed; }
+.servico-card.bloqueado:hover { border-color: var(--tm-gray-200) !important; background: none; box-shadow: none; }
 
 /* ── Agendamento card — Timeline style ── */
 .agendamento-card {
@@ -631,10 +681,25 @@ h1 { font-weight: 800; }
   color: inherit;
   text-align: left;
 }
-.kanban-card-abrir:hover .kanban-card-servico { color: var(--tm-primary-light); text-decoration: underline; }
+.kanban-card-abrir:hover .kanban-card-valor { color: var(--tm-primary-light); }
 .kanban-card-abrir:focus-visible { outline: 2px solid var(--tm-primary-light); outline-offset: 3px; border-radius: var(--radius-sm); }
 .kanban-card-data { display: block; color: var(--tm-gray-500); font-size: .75rem; font-weight: 600; }
-.kanban-card-servico { display: block; color: var(--tm-dark); font-size: .95rem; font-weight: 700; line-height: 1.3; }
+/* Defeito reclamado | Serviço solicitado, lado a lado no card */
+.kanban-card-relato { display: grid; grid-template-columns: 1fr 1fr; margin-top: .3rem; }
+.kanban-card-relato-item { display: block; min-width: 0; }
+.kanban-card-relato-item + .kanban-card-relato-item { padding-left: .55rem; margin-left: .55rem; border-left: 1px solid var(--tm-gray-200); }
+.kanban-card-rotulo { display: block; color: var(--tm-gray-500); font-size: .62rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.kanban-card-valor {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--tm-dark);
+  font-size: .88rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
 .kanban-card-info { color: var(--tm-gray-700); line-height: 1.5; overflow-wrap: anywhere; }
 .kanban-card-info > i { margin-right: .15rem; color: var(--tm-gray-400); }
 .kanban-card-registro { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
@@ -804,6 +869,7 @@ h1 { font-weight: 800; }
 .os-caixa { min-height: 5.5rem; padding: .4rem .55rem; border: 1px solid #111; }
 .os-caixa .os-bloco-titulo { padding-bottom: 0; border-bottom: 0; }
 .os-caixa p { margin: 0; white-space: pre-line; }
+.os-caixa-larga { margin-top: .6rem; }
 .os-tabela { width: 100%; border-collapse: collapse; font-size: .76rem; }
 .os-tabela th { padding: .2rem .3rem; border-bottom: 1px solid #111; font-size: .64rem; letter-spacing: .04em; text-transform: uppercase; }
 .os-tabela td { padding: .2rem .3rem; border-bottom: 1px solid #ddd; vertical-align: top; }

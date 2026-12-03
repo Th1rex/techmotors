@@ -188,7 +188,7 @@ describe('fluxo de atendimento da oficina', () => {
     expect(quadro.body.colunas.confirmado).toEqual([]);
   });
 
-  it('ao iniciar, abre a OS com número sequencial, relato e mão de obra do serviço agendado', async () => {
+  it('ao iniciar, abre a OS com número sequencial e mão de obra do serviço agendado, sem copiar o serviço para o defeito', async () => {
     const res = await acao(1, 'iniciar');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('em_andamento');
@@ -196,7 +196,9 @@ describe('fluxo de atendimento da oficina', () => {
     const { body } = await detalhes(1);
     expect(body.agendamento.numero_os).toBe(1);
     expect(body.agendamento.iniciado_em).toBeTruthy();
-    expect(body.agendamento.defeito_reclamado).toBe('Troca de Óleo');
+    // O serviço solicitado aparece à parte (campo servico); o defeito reclamado fica para o relato da oficina.
+    expect(body.agendamento.defeito_reclamado).toBeNull();
+    expect(body.agendamento.servico).toBe('Troca de Óleo');
     expect(body.itens).toMatchObject([{ tipo: 'mao_de_obra', descricao: 'Troca de Óleo', valor_unitario: 80 }]);
 
     const notificacao = db.prepare("SELECT titulo FROM notificacoes WHERE usuario_id=2 AND tipo='em_andamento'").get();

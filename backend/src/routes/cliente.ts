@@ -89,37 +89,57 @@ router.get(
 );
 
 /**
+ * GET /api/cliente/calendario
+ * Monta o calendário de um mês para o agendamento: cada dia vem como `livre`, `bloqueado` (com o
+ * `motivo` cadastrado pela oficina), `fechado` (sem expediente) ou `passado`.
+ *
+ * @param req Requisição contendo `oficina_id` e `mes` (`AAAA-MM`) na query string.
+ * @param res Resposta HTTP com `{ mes, dias: [{ data, situacao, motivo }] }`.
+ * @returns Situação de cada dia do mês.
+ * @throws {AppError} 400 se o mês for inválido ou 404 se a oficina não estiver visível.
+ */
+router.get(
+  '/calendario',
+  capturarErros((req: AuthRequest, res: Response) => {
+    res.json(agendamentoService.montarCalendario(parseInt(req.query.oficina_id as string), req.query.mes));
+  })
+);
+
+/**
  * GET /api/cliente/horarios
- * Calcula os horários disponíveis (de hora em hora) de uma oficina para uma data específica,
- * descontando bloqueios de agenda, expediente do dia da semana e conflitos com a duração informada.
+ * Monta a grade de horários (de hora em hora) de uma oficina para uma data específica, com a situação
+ * de cada horário (`livre`, `ocupado` ou `bloqueado` com o motivo), considerando o expediente do dia
+ * da semana, os bloqueios de agenda e os agendamentos ativos.
  * DESVIO CONHECIDO (Quadro 66 do TCC): a tela de agendamento envia sempre duracao=60.
  *
  * @param req Requisição contendo `oficina_id`, `data` (`AAAA-MM-DD`) e `duracao` (em minutos) na query string.
- * @param res Resposta HTTP com `{ slots: string[] }`.
- * @returns Lista de horários livres no formato `HH:MM`.
- * @throws {AppError} 400 caso `oficina_id` ou `data` não sejam fornecidos.
+ * @param res Resposta HTTP com `{ expediente, bloqueio_dia, horarios, slots }` (`slots` = só os livres, `HH:MM`).
+ * @returns Grade do dia e lista de horários livres.
+ * @throws {AppError} 400 se a data for inválida ou 404 se a oficina não estiver visível.
  */
 router.get(
   '/horarios',
   capturarErros((req: AuthRequest, res: Response) => {
-    const slots = agendamentoService.listarHorariosLivres(
-      parseInt(req.query.oficina_id as string),
-      req.query.data as string,
-      parseInt(req.query.duracao as string) || 60
+    res.json(
+      agendamentoService.consultarHorarios(
+        parseInt(req.query.oficina_id as string),
+        req.query.data,
+        parseInt(req.query.duracao as string) || 60
+      )
     );
-    res.json({ slots });
   })
 );
 
 /**
  * POST /api/cliente/agendar
- * Registra uma nova solicitação de agendamento de serviço automotivo após validar propriedade do veículo,
- * expediente da oficina, ausência de bloqueios na data e disponibilidade do intervalo de horário.
+ * Registra uma nova solicitação de agendamento de serviço automotivo após validar que o cliente tem veículo
+ * (e que o veículo escolhido é dele), o expediente da oficina, a ausência de bloqueios e a disponibilidade do horário.
  *
- * @param req Requisição autenticada contendo `oficina_id`, `veiculo_id`, `oficina_servico_id`, `data_hora` e `observacoes`.
+ * @param req Requisição autenticada contendo `oficina_id`, `servico_ids`, `data`, `hora` e `veiculo_id`.
  * @param res Resposta HTTP 201 com `{ id, message }`.
  * @returns Identificador do agendamento criado.
- * @throws {AppError} 400/403/404/409 caso o horário esteja indisponível, o veículo pertença a outro cliente ou os dados sejam inválidos.
+ * @throws {AppError} 400 sem veículo cadastrado, com veículo de outro cliente ou dados inválidos; 404 oficina inexistente;
+ *   409 data/horário bloqueado pela oficina (com `motivo`) ou horário ocupado; 422 fora do expediente.
  */
 router.post(
   '/agendar',

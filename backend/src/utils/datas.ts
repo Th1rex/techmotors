@@ -48,6 +48,23 @@ export function somarDias(data: string, dias: number): string {
 }
 
 /**
+ * Converte uma data `AAAA-MM-DD` (com ou sem hora) para o padrão brasileiro `dd/mm/aaaa`,
+ * acrescentando ` às HH:mm` quando a hora é informada. Centraliza o formato usado nos textos
+ * das notificações (ex.: "08/12/2026 às 10:00", nunca "2026-12-08").
+ *
+ * @param data Data no formato `AAAA-MM-DD` (aceita também `AAAA-MM-DD HH:MM[:SS]` e `AAAA-MM-DDTHH:MM`).
+ * @param hora Hora opcional `HH:MM` (ou `HH:MM:SS`); sem ela, usa a hora contida em `data`, se houver.
+ * @returns Data formatada em `dd/mm/aaaa` (com ` às HH:mm` quando houver hora) ou o texto original se não for uma data.
+ */
+export function formatarDataBR(data: string, hora?: string): string {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(data || '');
+  if (!partes) return data;
+  const [, ano, mes, dia, horaDaData] = partes;
+  const horaFinal = (hora || horaDaData || '').substring(0, 5);
+  return `${dia}/${mes}/${ano}${horaFinal ? ` às ${horaFinal}` : ''}`;
+}
+
+/**
  * Calcula a data da segunda-feira correspondente à semana atual (considerando semana de segunda a domingo)
  * no fuso horário de Brasília, utilizada como marco inicial padrão da agenda semanal da oficina.
  *

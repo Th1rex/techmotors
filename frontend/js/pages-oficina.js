@@ -307,11 +307,18 @@ function cardQuadroAtendimento(a) {
         <span title="Fotos registradas"><i class="bi bi-camera"></i> ${a.total_fotos}</span>
         <span title="Peças, produtos e mão de obra"><i class="bi bi-box-seam"></i> ${a.total_itens}</span>
       </div>` : '';
+  // Defeito reclamado (relato registrado pela oficina) | Serviço solicitado (escolhido pelo cliente); vazio vira "—"
+  const relato = (rotulo, valor) => `
+          <span class="kanban-card-relato-item">
+            <span class="kanban-card-rotulo">${rotulo}</span>
+            <span class="kanban-card-valor">${valor ? escapeHtml(valor) : '—'}</span>
+          </span>`;
   return `
     <article class="kanban-card" data-status="${a.status}">
       <button type="button" class="kanban-card-abrir" data-abrir-atendimento="${a.id}">
         <span class="kanban-card-data"><i class="bi bi-calendar3"></i> ${fmtData(a.data_hora)}</span>
-        <span class="kanban-card-servico">${escapeHtml(a.servico)}</span>
+        <span class="kanban-card-relato">${relato('Defeito reclamado', a.defeito_reclamado)}${relato('Serviço solicitado', a.servico)}
+        </span>
       </button>
       <div class="kanban-card-info"><i class="bi bi-person"></i> ${escapeHtml(a.cliente_nome)}${a.cliente_tel ? ` · ${escapeHtml(a.cliente_tel)}` : ''}</div>
       <div class="kanban-card-info"><i class="bi bi-car-front"></i> ${escapeHtml(a.marca)} ${escapeHtml(a.modelo)} ${a.ano || ''} <span class="placa-badge placa-badge-sm">${escapeHtml(a.placa)}</span></div>
@@ -1046,7 +1053,7 @@ function htmlViaOrdemServico({ os, oficina, itens, totais }, via) {
       <div class="os-meta">
         <span><strong>Abertura:</strong> ${fmtData(os.iniciado_em)}</span>
         <span><strong>Conclusão:</strong> ${fmtData(os.concluido_em)}</span>
-        <span><strong>Agendamento:</strong> #${String(os.id).padStart(5, '0')} · ${escapeHtml(os.servico)} · ${fmtData(os.data_hora)}</span>
+        <span><strong>Agendamento:</strong> #${String(os.id).padStart(5, '0')} · ${fmtData(os.data_hora)}</span>
       </div>
 
       <section class="os-bloco">
@@ -1075,10 +1082,14 @@ function htmlViaOrdemServico({ os, oficina, itens, totais }, via) {
           <p>${os.defeito_reclamado ? escapeHtml(os.defeito_reclamado) : '—'}</p>
         </section>
         <section class="os-caixa">
-          <h2 class="os-bloco-titulo">Defeito constatado / descrição dos serviços</h2>
-          <p>${os.descricao_servicos ? escapeHtml(os.descricao_servicos) : '—'}</p>
+          <h2 class="os-bloco-titulo">Serviço solicitado</h2>
+          <p>${os.servico ? escapeHtml(os.servico) : '—'}</p>
         </section>
       </div>
+      <section class="os-caixa os-caixa-larga">
+        <h2 class="os-bloco-titulo">Defeito constatado / descrição dos serviços</h2>
+        <p>${os.descricao_servicos ? escapeHtml(os.descricao_servicos) : '—'}</p>
+      </section>
 
       <section class="os-bloco">
         <h2 class="os-bloco-titulo">Peças / mão de obra</h2>
@@ -1425,15 +1436,16 @@ async function renderOficinaPerfil(el) {
         <div class="col-md-6"><label class="form-label">Razão Social</label><input id="prf-rs" class="form-control" value="${escapeHtml(o.razao_social || '')}"></div>
         <div class="col-md-8"><label class="form-label">Logradouro</label><input id="prf-log" class="form-control" value="${escapeHtml(o.logradouro || '')}"></div>
         <div class="col-md-4"><label class="form-label">Número</label><input id="prf-num" class="form-control" value="${escapeHtml(o.numero || '')}"></div>
-        <div class="col-md-5"><label class="form-label">Bairro</label><input id="prf-bairro" class="form-control" value="${escapeHtml(o.bairro || '')}"></div>
-        <div class="col-md-4"><label class="form-label">Cidade</label><input id="prf-cidade" class="form-control" value="${escapeHtml(o.cidade || '')}"></div>
-        <div class="col-md-1"><label class="form-label">UF</label><input id="prf-uf" class="form-control" value="${escapeHtml(o.uf || '')}" maxlength="2"></div>
-        <div class="col-md-2"><label class="form-label">CEP</label><input id="prf-cep" class="form-control" value="${escapeHtml(o.cep || '')}"></div>
+        <div class="col-md-4"><label class="form-label">Bairro</label><input id="prf-bairro" class="form-control" value="${escapeHtml(o.bairro || '')}"></div>
+        <div class="col-md-3"><label class="form-label">Cidade</label><input id="prf-cidade" class="form-control" value="${escapeHtml(o.cidade || '')}"></div>
+        <div class="col-md-2"><label class="form-label" for="prf-uf">UF</label>${htmlSelectUf('prf-uf')}</div>
+        <div class="col-md-3"><label class="form-label">CEP</label><input id="prf-cep" class="form-control" value="${escapeHtml(o.cep || '')}"></div>
         <div class="col-md-6"><label class="form-label">E-mail</label><input class="form-control" value="${escapeHtml(o.email)}" disabled></div>
         <div class="col-md-6"><label class="form-label">CNPJ</label><input class="form-control" value="${escapeHtml(o.cnpj)}" disabled></div>
         <div class="col-12"><button class="btn btn-tm-primary">Salvar Alterações</button></div>
       </form>
     </div>`;
+  selecionarUf(document.getElementById('prf-uf'), o.uf);
 
   document.getElementById('form-perfil').addEventListener('submit', async (e) => {
     e.preventDefault();

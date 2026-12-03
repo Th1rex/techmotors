@@ -10,7 +10,7 @@ import {
   validarRegistroAtendimento,
   valorTotalItem,
 } from '../utils/atendimento';
-import { segundaFeiraDaSemana, somarDias } from '../utils/datas';
+import { formatarDataBR, hoje, segundaFeiraDaSemana, somarDias } from '../utils/datas';
 import { mascararCpf } from '../utils/documentos';
 
 // Regras do agendamento: horários livres, solicitação e cancelamento pelo cliente,
@@ -62,87 +62,203 @@ export function garantirOficinaVisivel(oficinaId: number): void {
   if (!oficinaVisivel) throw new AppError(404, 'Oficina não encontrada.');
 }
 
+/** Expediente de um dia da semana (tabela disponibilidade). */
+interface RegraExpediente {
+  hora_inicio: string;
+  hora_fim: string;
+}
+
+/** Período bloqueado pela oficina (tabela bloqueios), com o motivo informado por ela. */
+interface PeriodoBloqueado {
+  data_inicio: string;
+  data_fim: string;
+  motivo: string | null;
+}
+
+/** Situação de um horário na grade do dia: livre (branco na tela) ou indisponível (vermelho). */
+export type SituacaoHorario = 'livre' | 'ocupado' | 'bloqueado';
+
+/** Horário da grade do dia (de hora em hora), com o motivo do bloqueio quando houver. */
+export interface HorarioDaGrade {
+  hora: string;
+  situacao: SituacaoHorario;
+  motivo: string | null;
+}
+
+/** Grade de um dia: se a oficina atende, se o dia inteiro está bloqueado e a situação de cada horário. */
+export interface GradeDoDia {
+  expediente: boolean;
+  bloqueio_dia: { motivo: string | null } | null;
+  horarios: HorarioDaGrade[];
+}
+
+/** Situação de um dia no calendário do agendamento. */
+export type SituacaoDia = 'livre' | 'bloqueado' | 'fechado' | 'passado';
+
+/** Dia do calendário mostrado ao cliente; `motivo` vem preenchido quando a oficina bloqueou o dia inteiro. */
+export interface DiaDoCalendario {
+  data: string;
+  situacao: SituacaoDia;
+  motivo: string | null;
+}
+
+const UMA_HORA_MS = 3600000;
+/** Data no formato AAAA-MM-DD e mês no formato AAAA-MM, como chegam da tela de agendamento. */
+const FORMATO_DATA = /^\d{4}-\d{2}-\d{2}$/;
+const FORMATO_MES = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** Mensagem do agendamento recusado por falta de veículo (a tela mostra o mesmo texto). */
+export const MENSAGEM_SEM_VEICULO = 'Cadastre um veículo antes de agendar um serviço.';
+
 /**
- * Calcula os horários disponíveis de uma oficina para uma data e duração específicas,
- * gerando slots de hora em hora dentro do expediente e descontando horários passados,
- * bloqueios administrativos e colisões com outros agendamentos ativos.
+ * Busca o expediente da oficina no dia da semana da data informada.
+ *
+ * @param oficinaId - ID da oficina.
+ * @param data - Data no formato `AAAA-MM-DD`.
+ * @returns Horário de abertura e fechamento ou `undefined` quando a oficina não atende nesse dia.
+ */
+function buscarExpediente(oficinaId: number, data: string): RegraExpediente | undefined {
+  // Fixa 12:00:00 para evitar deslocamento de dia da semana causado por fuso horário local/UTC.
+  const diaDaSemana = new Date(data + 'T12:00:00').getDay();
+  return db
+    .prepare('SELECT hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND dia_semana=? AND ativo=1')
+    .get(oficinaId, diaDaSemana) as RegraExpediente | undefined;
+}
+
+/**
+ * Lista os bloqueios da oficina que tocam algum dia do período informado (inclusive).
+ *
+ * @param oficinaId - ID da oficina.
+ * @param inicio - Primeiro dia do período (`AAAA-MM-DD`).
+ * @param fim - Último dia do período (`AAAA-MM-DD`).
+ * @returns Bloqueios com início, fim e motivo.
+ */
+function buscarBloqueiosDoPeriodo(oficinaId: number, inicio: string, fim: string): PeriodoBloqueado[] {
+  return db
+    .prepare(
+      'SELECT data_inicio, data_fim, motivo FROM bloqueios WHERE oficina_id=? AND DATE(data_inicio)<=? AND DATE(data_fim)>=?'
+    )
+    .all(oficinaId, fim, inicio) as PeriodoBloqueado[];
+}
+
+/**
+ * Gera os inícios dos horários da grade de um dia, de hora em hora dentro do expediente,
+ * garantindo que o término (início + duração) não ultrapasse o fechamento.
+ *
+ * @param data - Data no formato `AAAA-MM-DD`.
+ * @param regra - Expediente do dia.
+ * @param duracao - Duração do atendimento em minutos.
+ * @returns Lista de instantes (em milissegundos) de início de cada horário.
+ */
+function iniciosDaGrade(data: string, regra: RegraExpediente, duracao: number): number[] {
+  // DESVIO CONHECIDO (Quadro 66 do TCC): expediente, "agora" e getHours() usam o fuso do
+  // processo Node. No Render o processo roda em UTC, então os horários do dia corrente somem 3 horas
+  // antes. Correção sugerida: TZ=America/Sao_Paulo no serviço ou montar a grade com utils/datas.ts.
+  const inicio = new Date(`${data}T${regra.hora_inicio}`).getTime();
+  const fim = new Date(`${data}T${regra.hora_fim}`).getTime();
+  const inicios: number[] = [];
+  for (let t = inicio; t + duracao * 60000 <= fim; t += UMA_HORA_MS) inicios.push(t);
+  return inicios;
+}
+
+/**
+ * Procura um bloqueio que se sobreponha ao intervalo do atendimento [início, início + duração).
+ * Considera a sobreposição, e não só o início: um serviço das 09:00 às 10:00 também é recusado
+ * quando a oficina bloqueou das 09:30 às 12:00.
+ *
+ * @param inicio - Início do atendimento em milissegundos.
+ * @param duracao - Duração do atendimento em minutos.
+ * @param bloqueios - Bloqueios do dia.
+ * @returns O primeiro bloqueio que atinge o intervalo ou `undefined`.
+ */
+function bloqueioNoIntervalo(
+  inicio: number,
+  duracao: number,
+  bloqueios: PeriodoBloqueado[]
+): PeriodoBloqueado | undefined {
+  const fim = inicio + duracao * 60000;
+  return bloqueios.find((b) => inicio < new Date(b.data_fim).getTime() && fim > new Date(b.data_inicio).getTime());
+}
+
+/**
+ * Junta os motivos (sem repetir e sem vazios) dos bloqueios informados.
+ *
+ * @param bloqueios - Bloqueios que atingem o dia ou o horário.
+ * @returns Texto do motivo ou `null` quando a oficina não informou nenhum.
+ */
+function motivoDosBloqueios(bloqueios: PeriodoBloqueado[]): string | null {
+  const motivos = [...new Set(bloqueios.map((b) => (b.motivo || '').trim()).filter(Boolean))];
+  return motivos.length ? motivos.join('; ') : null;
+}
+
+/**
+ * Formata um instante como `HH:MM` no fuso do processo.
+ *
+ * @param instante - Instante em milissegundos.
+ * @returns Hora no formato `HH:MM`.
+ */
+function formatarHora(instante: number): string {
+  const d = new Date(instante);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * Monta a grade de horários de um dia (de hora em hora dentro do expediente), indicando para cada um
+ * se está livre, ocupado por outro agendamento ativo ou bloqueado pela oficina (com o motivo).
+ * Horários que já passaram ficam fora da lista. Quando nenhum horário da grade escapa dos bloqueios,
+ * o dia inteiro é considerado bloqueado (`bloqueio_dia`).
  *
  * @param oficina_id - ID da oficina consultada.
  * @param data - Data desejada no formato `AAAA-MM-DD`.
  * @param duracao - Duração estimada total do serviço em minutos (padrão: 60).
- * @param considerarAgendamentos - Quando `false`, ignora agendamentos já marcados para validar apenas se o horário cabe na grade e fora de bloqueios.
- * @returns Lista de horários livres no formato `HH:MM`.
+ * @returns Grade do dia com a situação de cada horário.
  * @throws {Error} Caso ocorra falha nas consultas ao banco de dados SQLite.
  */
-function gerarHorariosDisponiveis(
-  oficina_id: number,
-  data: string,
-  duracao: number = 60,
-  considerarAgendamentos: boolean = true
-): string[] {
-  // Fixa 12:00:00 para evitar deslocamento de dia da semana causado por fuso horário local/UTC.
-  const dayOfWeek = new Date(data + 'T12:00:00').getDay();
-  const regra = db
-    .prepare('SELECT hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND dia_semana=? AND ativo=1')
-    .get(oficina_id, dayOfWeek) as any;
-  if (!regra) return [];
+function montarGradeDoDia(oficina_id: number, data: string, duracao: number = 60): GradeDoDia {
+  const regra = buscarExpediente(oficina_id, data);
+  if (!regra) return { expediente: false, bloqueio_dia: null, horarios: [] };
 
-  const bloqueios = db
+  const bloqueios = buscarBloqueiosDoPeriodo(oficina_id, data, data);
+  const ocupados = db
     .prepare(
-      'SELECT data_inicio, data_fim FROM bloqueios WHERE oficina_id=? AND DATE(data_inicio)<=? AND DATE(data_fim)>=?'
+      `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
     )
-    .all(oficina_id, data, data) as any[];
-  const ocupados = considerarAgendamentos
-    ? (db
-        .prepare(
-          `SELECT data_hora, duracao_minutos FROM agendamentos WHERE oficina_id=? AND DATE(data_hora)=? AND status IN('solicitado','confirmado','em_andamento')`
-        )
-        .all(oficina_id, data) as any[])
-    : [];
+    .all(oficina_id, data) as any[];
 
-  // DESVIO CONHECIDO (Quadro 66 do TCC): expediente, "agora" e getHours() usam o fuso do
-  // processo Node. No Render o processo roda em UTC, então os horários do dia corrente somem 3 horas
-  // antes. Correção sugerida: TZ=America/Sao_Paulo no serviço ou montar a grade com utils/datas.ts.
-  const slots: string[] = [];
-  const inicio = new Date(`${data}T${regra.hora_inicio}`).getTime();
-  const fim = new Date(`${data}T${regra.hora_fim}`).getTime();
-  const now = Date.now();
+  const inicios = iniciosDaGrade(data, regra, duracao);
+  const agora = Date.now();
+  const bloqueiosDaGrade: PeriodoBloqueado[] = [];
+  const horarios: HorarioDaGrade[] = [];
 
-  // Percorre a grade em intervalos de 1h (3600000 ms), garantindo que o término (t + duração) não ultrapasse o fechamento.
-  for (let t = inicio; t + duracao * 60000 <= fim; t += 3600000) {
-    if (t <= now) continue;
-    let livre = true;
+  for (const t of inicios) {
+    const bloqueio = bloqueioNoIntervalo(t, duracao, bloqueios);
+    if (bloqueio) bloqueiosDaGrade.push(bloqueio);
+    if (t <= agora) continue;
 
-    // Verifica se o início do slot cai dentro de algum período de bloqueio da oficina.
-    for (const b of bloqueios) {
-      const bi = new Date(b.data_inicio).getTime();
-      const bf = new Date(b.data_fim).getTime();
-      if (t >= bi && t < bf) {
-        livre = false;
-        break;
-      }
+    if (bloqueio) {
+      horarios.push({ hora: formatarHora(t), situacao: 'bloqueado', motivo: motivoDosBloqueios([bloqueio]) });
+      continue;
     }
-    if (livre) {
-      // Verifica sobreposição de intervalos entre o novo atendimento [t, t + duracao] e agendamentos ativos [oi, of2].
-      for (const o of ocupados) {
-        const oi = new Date(o.data_hora).getTime();
-        const of2 = oi + o.duracao_minutos * 60000;
-        if (t < of2 && t + duracao * 60000 > oi) {
-          livre = false;
-          break;
-        }
-      }
-    }
-    if (livre) {
-      const d = new Date(t);
-      slots.push(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
-    }
+    // Sobreposição entre o novo atendimento [t, t + duracao] e os agendamentos ativos [oi, of2].
+    const ocupado = ocupados.some((o) => {
+      const oi = new Date(o.data_hora).getTime();
+      const of2 = oi + o.duracao_minutos * 60000;
+      return t < of2 && t + duracao * 60000 > oi;
+    });
+    horarios.push({ hora: formatarHora(t), situacao: ocupado ? 'ocupado' : 'livre', motivo: null });
   }
-  return slots;
+
+  const diaTodoBloqueado = inicios.length > 0 && bloqueiosDaGrade.length === inicios.length;
+  return {
+    expediente: true,
+    bloqueio_dia: diaTodoBloqueado ? { motivo: motivoDosBloqueios(bloqueiosDaGrade) } : null,
+    horarios,
+  };
 }
 
 /**
- * Lista os horários livres para agendamento em uma oficina após validar sua visibilidade pública.
+ * Consulta a grade de horários de uma oficina em uma data, após validar sua visibilidade pública.
+ * Devolve todos os horários do dia (livres, ocupados e bloqueados, com o motivo) para a tela pintar
+ * de branco os disponíveis e de vermelho os indisponíveis, além da lista `slots` só com os livres.
  *
  * @param oficinaId - ID da oficina a ser consultada.
  * @param data - Data desejada no formato `AAAA-MM-DD`.
@@ -150,12 +266,69 @@ function gerarHorariosDisponiveis(
  *   DESVIO CONHECIDO (Quadro 66 do TCC): a tela de agendamento envia sempre 60 minutos, em vez
  *   da soma dos serviços escolhidos; o servidor revalida com a duração real em agendar() e pode
  *   recusar o horário com 422.
+ * @returns Grade do dia (`expediente`, `bloqueio_dia`, `horarios`) e os horários livres (`slots`).
+ * @throws {AppError} Lança erro 404 se a oficina não estiver ativa e aprovada ou 400 se a data for inválida.
+ */
+export function consultarHorarios(oficinaId: number, data: unknown, duracao: number) {
+  garantirOficinaVisivel(oficinaId);
+  if (typeof data !== 'string' || !FORMATO_DATA.test(data)) {
+    throw new AppError(400, 'Informe a data no formato AAAA-MM-DD.');
+  }
+  const grade = montarGradeDoDia(oficinaId, data, duracao);
+  const slots = grade.horarios.filter((h) => h.situacao === 'livre').map((h) => h.hora);
+  return { ...grade, slots };
+}
+
+/**
+ * Lista apenas os horários livres para agendamento em uma oficina.
+ *
+ * @param oficinaId - ID da oficina a ser consultada.
+ * @param data - Data desejada no formato `AAAA-MM-DD`.
+ * @param duracao - Duração total prevista do atendimento em minutos.
  * @returns Array de strings com os horários disponíveis (`HH:MM`).
  * @throws {AppError} Lança erro 404 se a oficina não estiver ativa e aprovada.
  */
 export function listarHorariosLivres(oficinaId: number, data: string, duracao: number): string[] {
+  return consultarHorarios(oficinaId, data, duracao).slots;
+}
+
+/**
+ * Monta o calendário de um mês para o agendamento: cada dia sai como `livre`, `bloqueado`
+ * (a oficina bloqueou todo o expediente do dia, com o motivo cadastrado), `fechado` (sem expediente
+ * nesse dia da semana) ou `passado`.
+ *
+ * @param oficinaId - ID da oficina consultada.
+ * @param mes - Mês no formato `AAAA-MM`.
+ * @returns Objeto com o `mes` e a lista de `dias`.
+ * @throws {AppError} Lança erro 404 se a oficina não estiver visível ou 400 se o mês for inválido.
+ */
+export function montarCalendario(oficinaId: number, mes: unknown): { mes: string; dias: DiaDoCalendario[] } {
   garantirOficinaVisivel(oficinaId);
-  return gerarHorariosDisponiveis(oficinaId, data, duracao);
+  if (typeof mes !== 'string' || !FORMATO_MES.test(mes)) throw new AppError(400, 'Informe o mês no formato AAAA-MM.');
+
+  const datas: string[] = [];
+  for (let d = `${mes}-01`; d.startsWith(mes); d = somarDias(d, 1)) datas.push(d);
+
+  const regras = new Map<number, RegraExpediente>();
+  const disponibilidade = db
+    .prepare('SELECT dia_semana, hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND ativo=1')
+    .all(oficinaId) as (RegraExpediente & { dia_semana: number })[];
+  for (const r of disponibilidade) regras.set(r.dia_semana, r);
+  const bloqueios = buscarBloqueiosDoPeriodo(oficinaId, datas[0], datas[datas.length - 1]);
+  const dataDeHoje = hoje();
+
+  const dias = datas.map((data): DiaDoCalendario => {
+    if (data < dataDeHoje) return { data, situacao: 'passado', motivo: null };
+    const regra = regras.get(new Date(`${data}T12:00:00`).getDay());
+    if (!regra) return { data, situacao: 'fechado', motivo: null };
+    // Mesmo critério da grade do dia (horários de 60 minutos): bloqueado quando todos os horários são atingidos.
+    const atingidos = iniciosDaGrade(data, regra, 60).map((t) => bloqueioNoIntervalo(t, 60, bloqueios));
+    if (atingidos.length > 0 && atingidos.every(Boolean)) {
+      return { data, situacao: 'bloqueado', motivo: motivoDosBloqueios(atingidos as PeriodoBloqueado[]) };
+    }
+    return { data, situacao: 'livre', motivo: null };
+  });
+  return { mes, dias };
 }
 
 /**
@@ -165,10 +338,19 @@ export function listarHorariosLivres(oficinaId: number, data: string, duracao: n
  * @param clienteId - ID do cliente autenticado que solicita o serviço.
  * @param dados - Objeto contendo oficina, serviços selecionados, veículo, data e horário.
  * @returns ID do agendamento recém-criado no banco de dados.
- * @throws {AppError} Lança erro 400 (dados/serviços inválidos), 404 (oficina/veículo inexistente), 409 (conflito de horário) ou 422 (fora do expediente).
+ * @throws {AppError} Lança erro 400 (cliente sem veículo, veículo de outro cliente, dados/serviços inválidos),
+ *   404 (oficina inexistente), 409 (data/horário bloqueado pela oficina, com o `motivo`, ou horário ocupado)
+ *   ou 422 (fora do expediente ou data passada).
  */
 export function agendar(clienteId: number, dados: DadosAgendamento): number | bigint {
   const { oficina_id, servico_ids, data, hora, veiculo_id } = dados;
+
+  // Veículo obrigatório: sem nenhum veículo cadastrado não há agendamento, qualquer que seja o pedido.
+  const totalVeiculos = (
+    db.prepare('SELECT COUNT(*) AS c FROM veiculos WHERE cliente_id=?').get(clienteId) as { c: number }
+  ).c;
+  if (!totalVeiculos) throw new AppError(400, MENSAGEM_SEM_VEICULO, { codigo: 'sem_veiculo' });
+
   if (!oficina_id || !Array.isArray(servico_ids) || !servico_ids.length || !data || !hora || !veiculo_id) {
     throw new AppError(400, 'Dados incompletos');
   }
@@ -177,7 +359,7 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
 
   // Garante que o veículo informado pertence ao cliente autenticado.
   const veiculo = db.prepare('SELECT id FROM veiculos WHERE id=? AND cliente_id=?').get(veiculo_id, clienteId);
-  if (!veiculo) throw new AppError(404, 'Veículo não encontrado.');
+  if (!veiculo) throw new AppError(400, 'Veículo inválido: selecione um dos veículos cadastrados na sua conta.');
 
   // Soma duração e preço apenas dos serviços ativos vinculados à oficina e ao catálogo.
   const placeholders = servico_ids.map(() => '?').join(',');
@@ -200,12 +382,24 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
   const preco = totals?.total_preco || null;
   const datahora = `${data} ${hora}:00`;
 
-  // Distingue se o horário falhou por colisão com outro agendamento (409) ou por estar fora da grade/bloqueado (422).
-  if (!gerarHorariosDisponiveis(oficina_id, data, dur).includes(hora)) {
-    const horarioNaGrade = gerarHorariosDisponiveis(oficina_id, data, dur, false).includes(hora);
-    if (horarioNaGrade) throw new AppError(409, 'Esse horário acabou de ser ocupado. Escolha outro.');
-    throw new AppError(422, 'Horário indisponível na agenda da oficina. Escolha um dos horários livres.');
+  // Bloqueio da oficina: recusado aqui com 409 e o motivo, sem depender da tela (que já pinta o dia de vermelho).
+  const inicioPedido = new Date(`${data}T${hora}`).getTime();
+  const bloqueio = Number.isNaN(inicioPedido)
+    ? undefined
+    : bloqueioNoIntervalo(inicioPedido, dur, buscarBloqueiosDoPeriodo(oficina_id, data, data));
+  if (bloqueio) {
+    const motivo = motivoDosBloqueios([bloqueio]);
+    throw new AppError(
+      409,
+      `A oficina bloqueou a agenda em ${formatarDataBR(data)}${motivo ? `. Motivo: ${motivo}` : ' (dia indisponível)'}. Escolha outra data ou horário.`,
+      { bloqueado: true, motivo }
+    );
   }
+
+  // Distingue se o horário falhou por colisão com outro agendamento (409) ou por estar fora da grade/no passado (422).
+  const horario = montarGradeDoDia(oficina_id, data, dur).horarios.find((h) => h.hora === hora);
+  if (!horario) throw new AppError(422, 'Horário indisponível na agenda da oficina. Escolha um dos horários livres.');
+  if (horario.situacao !== 'livre') throw new AppError(409, 'Esse horário acabou de ser ocupado. Escolha outro.');
 
   // DESVIO CONHECIDO (Quadro 66 do TCC): só o primeiro serviço (servico_ids[0]) é gravado.
   // Duração e preço já somam todos os escolhidos, mas OS, histórico e comprovante mostram um serviço só.
@@ -224,7 +418,7 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
     oficina_id,
     'novo_agendamento',
     '📅 Nova solicitação de agendamento',
-    `${clienteNome} solicitou um agendamento para ${data} às ${hora}.`,
+    `${clienteNome} solicitou um agendamento para ${formatarDataBR(data, hora)}.`,
     '#oficina-solicitacoes'
   );
 
@@ -466,11 +660,12 @@ export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number
   const transaction = db.transaction(() => {
     if (acao === 'iniciar') {
       // Ao iniciar o atendimento, abre a OS com numeração sequencial própria da oficina e pré-cadastra o serviço agendado como mão de obra.
+      // O defeito reclamado não é mais preenchido com o nome do serviço: a OS e o quadro mostram o
+      // "Serviço solicitado" ao lado, e o defeito fica para o relato registrado pela oficina.
       db.prepare(
         `UPDATE agendamentos SET status='em_andamento', iniciado_em=datetime('now','localtime'),
              atualizado_em=datetime('now','localtime'),
-             numero_os=COALESCE(numero_os, (SELECT COALESCE(MAX(numero_os), 0) + 1 FROM agendamentos WHERE oficina_id=?)),
-             defeito_reclamado=COALESCE(defeito_reclamado, (SELECT nome FROM catalogo_servicos WHERE id=agendamentos.servico_id))
+             numero_os=COALESCE(numero_os, (SELECT COALESCE(MAX(numero_os), 0) + 1 FROM agendamentos WHERE oficina_id=?))
            WHERE id=? AND status=?`
       ).run(oficinaId, agendamentoId, check.status);
       db.prepare(
