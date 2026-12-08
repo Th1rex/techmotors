@@ -1,3 +1,21 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * Telas do perfil cliente: início, busca de oficinas, detalhes da oficina, assistente de agendamento
+ * em 4 passos, meus agendamentos, veículos, avaliação, histórico, favoritos, notificações e comprovante.
+ * Como as telas são desenhadas (o mesmo padrão em todas as funções render...):
+ * 1. render...(el) recebe o elemento #app-content (a área central da página);
+ * 2. mostra "Carregando..." e busca os dados com await api('/rota') (função de api.js);
+ * 3. monta o HTML com template strings (texto entre crases, com ${valor} dentro). lista.map(...) transforma
+ *    cada item em um trecho de HTML e .join('') junta todos num texto só;
+ * 4. el.innerHTML = html troca o conteúdo da tela;
+ * 5. addEventListener liga os formulários e botões às funções que reagem ao clique ou ao envio.
+ * Todo texto que veio do banco passa por escapeHtml() antes de entrar no HTML (proteção contra XSS).
+ */
+
 
 /**
  * Telas do perfil Cliente: início, busca de oficinas, página da oficina, assistente de agendamento
@@ -24,6 +42,8 @@ let aoReceberLocalizacaoTardia = null;
  * @returns {Promise<{lat: number|null, lng: number|null}|null>} Coordenadas capturadas do usuário ou `null` caso indisponível/negado.
  */
 function obterLocalizacao() {
+  // Promise representa um resultado que chega depois. O navegador pergunta ao usuário se pode usar a
+  // localização; a Promise termina (resolve) com a posição, ou com null se ele negar ou não responder em 8 segundos.
   return new Promise((resolve) => {
     if (!navigator.geolocation) { situacaoLocalizacao = 'indisponivel'; resolve(null); return; }
     let respondido = false;
@@ -60,6 +80,7 @@ function obterLocalizacao() {
 function calcularDistanciaKm(lat1, lng1, lat2, lng2) {
   if (!lat1 || !lng1 || !lat2 || !lng2) return null;
   // Fórmula de Haversine considerando o raio médio da Terra (6371 km)
+  // Math.PI/180 converte graus em radianos, a unidade que seno e cosseno usam.
   const R = 6371, dLat = (lat2-lat1)*Math.PI/180, dLng = (lng2-lng1)*Math.PI/180;
   const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)**2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
@@ -118,6 +139,8 @@ function categoriasParaExibicao(categorias) {
  * @throws {Error} Erro caso a chamada à API `/cliente/home` falhe.
  */
 async function renderClienteHome(el) {
+  // Mostra o aviso de carregamento e espera a localização (ou a recusa) antes de buscar as oficinas:
+  // com ela, a lista vem ordenada por distância.
   el.innerHTML = '<div class="loading">Preparando sua experiência...</div>';
   await obterLocalizacao();
 
@@ -536,6 +559,7 @@ async function renderClienteAgendar(el, params) {
   agendaState.oficina_id = oficina_id;
 
   el.innerHTML = '<div class="loading">Carregando...</div>';
+  // Promise.all faz as duas buscas ao mesmo tempo e espera as duas terminarem; é mais rápido que uma depois da outra.
   const [oData, vData] = await Promise.all([api(`/cliente/oficina/${oficina_id}`), api('/cliente/veiculos')]);
   const oficina = oData.oficina;
   const veiculos = vData.veiculos;
@@ -1572,6 +1596,7 @@ async function renderClienteNotificacoes(el) {
 function timeAgo(dateStr) {
   const now = new Date();
   const date = new Date(dateStr);
+  // Subtrair duas datas dá a diferença em milissegundos; dividir por 1000 dá os segundos.
   const diff = Math.floor((now - date) / 1000);
   if (diff < 60) return 'Agora';
   if (diff < 3600) return Math.floor(diff / 60) + ' min';
@@ -1695,6 +1720,8 @@ async function renderClienteComprovante(el, params) {
  */
 function imprimirComprovante() {
   const card = document.getElementById('comprovante-card');
+  // Abre uma janela nova, escreve nela só o comprovante (com o CSS do Bootstrap) e chama window.print(),
+  // que abre a caixa de impressão do navegador. Depois a janela se fecha sozinha.
   const win = window.open('', '_blank');
   win.document.write(`
     <html><head><title>Comprovante TechMotors</title>

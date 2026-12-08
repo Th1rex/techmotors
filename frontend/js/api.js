@@ -1,9 +1,19 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * É o primeiro dos arquivos do projeto a ser carregado: as outras telas usam as funções daqui.
+ */
+
 /**
  * Funções compartilhadas por todas as telas: chamada à API REST com o token JWT (guardado no
  * localStorage e enviado no cabeçalho Authorization), sessão do usuário, download de CSV e utilidades
  * de interface (formatação de moeda, data e status, lista de UFs, escape de HTML contra XSS e mensagens toast).
  */
 // API Helper - TechMotors Frontend
+// Todas as rotas do back-end começam com /api. Como o front é servido pelo mesmo servidor, não precisa do domínio.
 const API_BASE = '/api';
 
 /**
@@ -12,6 +22,8 @@ const API_BASE = '/api';
  * @returns {string|null} Token JWT da sessão ou `null` quando não autenticado.
  */
 function getToken() {
+  // localStorage é um armazenamento do navegador que continua salvo mesmo depois de fechar a aba.
+  // Só guarda texto: por isso o usuário é salvo com JSON.stringify e lido de volta com JSON.parse.
   return localStorage.getItem('tm_token');
 }
 
@@ -54,6 +66,7 @@ function clearAuth() {
  * @returns {boolean} `true` quando há token salvo, `false` caso contrário.
  */
 function isLogado() {
+  // !! converte qualquer valor em true/false: texto preenchido vira true; null vira false.
   return !!getToken();
 }
 
@@ -69,9 +82,12 @@ function isLogado() {
  */
 async function api(endpoint, options = {}) {
   const token = getToken();
+  // Cabeçalhos da requisição: avisa que o corpo vai em JSON e, se houver login, envia o token
+  // no formato "Bearer <token>", que o middleware autenticar do back-end confere.
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
 
+  // ...options copia as opções recebidas (method, body...) por cima das padrões.
   const config = {
     headers,
     ...options
@@ -81,6 +97,8 @@ async function api(endpoint, options = {}) {
     config.body = JSON.stringify(options.body);
   }
 
+  // fetch é a função do navegador que faz a requisição HTTP. await espera a resposta chegar
+  // sem travar a página (por isso a função é async).
   const res = await fetch(`${API_BASE}${endpoint}`, config);
 
   if (res.status === 401) {
@@ -150,6 +168,8 @@ async function baixarCsv(endpoint, filename) {
     throw { status: response.status, ...data };
   }
 
+  // Blob é o conteúdo do arquivo recebido. URL.createObjectURL cria um endereço temporário para ele;
+  // um link <a download> invisível é criado, clicado e removido, o que faz o navegador baixar o arquivo.
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
@@ -171,6 +191,7 @@ async function baixarCsv(endpoint, filename) {
  */
 function fmtData(d) {
   if (!d) return '';
+  // toLocaleDateString e toLocaleTimeString escrevem a data e a hora no padrão do Brasil (pt-BR).
   const dt = new Date(d);
   return dt.toLocaleDateString('pt-BR') + ' ' + dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 }
@@ -201,6 +222,7 @@ function fmtDataBR(data, hora) {
  * @returns {string} Texto com as datas no formato `dd/mm/aaaa`.
  */
 function fmtDatasNoTexto(texto) {
+  // A regex encontra cada data AAAA-MM-DD no meio do texto e a função troca cada uma pelo formato dd/mm/aaaa.
   return String(texto || '').replace(/(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])/g, (data) => fmtDataBR(data));
 }
 
@@ -220,6 +242,7 @@ const UFS_BRASIL = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 
  * @returns {string} HTML do `<select class="form-select">`.
  */
 function htmlSelectUf(id, obrigatorio = true) {
+  // map transforma cada sigla em uma <option> e join('') junta todas num texto só.
   const opcoes = UFS_BRASIL.map(uf => `<option value="${uf}">${uf}</option>`).join('');
   return `<select id="${id}" class="form-select" ${obrigatorio ? 'required' : ''}><option value="">UF</option>${opcoes}</select>`;
 }
@@ -264,6 +287,7 @@ function fmtStatus(s) {
     'pendente': 'Pendente', 'aprovada': 'Aprovada', 'rejeitada': 'Rejeitada',
     'ativo': 'Ativo', 'inativo': 'Inativo', 'bloqueado': 'Bloqueado', 'pendente_aprovacao': 'Aguardando Aprovação'
   };
+  // Procura a tradução no objeto; se o status não estiver na lista, mostra o próprio código.
   return m[s] || s;
 }
 
@@ -294,6 +318,7 @@ function badgeStatus(s) {
  */
 function estrelas(nota, total) {
   let html = '';
+  // Cinco posições: estrela cheia enquanto a posição for menor que a nota arredondada, vazia nas demais.
   for (let i = 0; i < 5; i++) html += i < Math.round(nota) ? '★' : '☆';
   if (total !== undefined) html += ` <span class="text-muted ms-1">${parseFloat(nota).toFixed(1)} (${total})</span>`;
   return `<span class="estrelas">${html}</span>`;
@@ -309,6 +334,8 @@ function estrelas(nota, total) {
 function escapeHtml(s) {
   if (!s) return '';
   const div = document.createElement('div');
+  // Truque para escapar o HTML: o texto entra pelo textContent (que nunca interpreta tags)
+  // e sai pelo innerHTML já com < > & convertidos. Assim um nome como <script> aparece como texto e não executa.
   div.textContent = s;
   return div.innerHTML;
 }
@@ -343,5 +370,6 @@ function showToast(msg, type = 'info') {
       <button type="button" class="btn-close btn-close-white me-2 m-auto" onclick="this.closest('.toast').remove()"></button>
     </div>`;
   container.appendChild(toast);
+  // setTimeout agenda uma função para daqui a 5000 ms (5 segundos): a mensagem some sozinha.
   setTimeout(() => toast.remove(), 5000);
 }

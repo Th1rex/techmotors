@@ -1,3 +1,14 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de service: aqui ficam as regras de negócio e o SQL. As funções recebem dados simples (ids e
+ * objetos), nunca req ou res; por isso servem tanto para as rotas quanto para os testes automatizados.
+ * Quando uma regra é violada, a função lança um AppError e para ali mesmo.
+ * Este arquivo cuida da conta do usuário: login, cadastro, perfil, foto e recuperação de senha
+ * (usado por routes/auth.ts).
+ */
+
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -19,6 +30,8 @@ import { MENSAGEM_UF_INVALIDA, normalizarUf, ufValida } from '../utils/enderecos
  * são armazenadas e servidas estaticamente pelo frontend da TechMotors.
  */
 export const PASTA_UPLOADS = path.join(__dirname, '../../../frontend/uploads');
+// __dirname é a pasta deste arquivo; path.join monta o caminho até frontend/uploads funcionando em Windows
+// e Linux. Se a pasta não existir, ela é criada (recursive cria também as pastas intermediárias).
 if (!fs.existsSync(PASTA_UPLOADS)) fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
 
 /**
@@ -103,6 +116,8 @@ export interface DadosRedefinicao {
  * @returns `true` se a senha cumprir todos os critérios de complexidade; caso contrário, `false`.
  */
 function senhaForte(s: string): boolean {
+  // Expressões regulares (/.../) testam padrões no texto: [A-Z] alguma letra maiúscula, [0-9] algum número
+  // e [^A-Za-z0-9] algum caractere que não é letra nem número (o ^ dentro dos colchetes significa "não").
   return s.length >= 8 && /[A-Z]/.test(s) && /[0-9]/.test(s) && /[^A-Za-z0-9]/.test(s);
 }
 
@@ -122,6 +137,8 @@ export async function login(email?: string, senha?: string) {
 
   const user = db.prepare('SELECT * FROM usuarios WHERE email = ?').get(email) as any;
 
+  // bcrypt.compare refaz o hash da senha digitada e compara com o hash salvo; await espera o resultado
+  // (o bcrypt é assíncrono). A mesma mensagem para e-mail inexistente e senha errada não revela quem tem cadastro.
   if (!user || !(await bcrypt.compare(senha, user.senha))) {
     throw new AppError(401, 'E-mail ou senha inválidos');
   }
@@ -181,6 +198,8 @@ export async function cadastrar(dados: DadosCadastro) {
     cep,
   } = dados;
 
+  // As validações acumulam os problemas numa lista (string[] = lista de textos) em vez de parar no primeiro:
+  // assim a tela mostra todos os erros do formulário de uma vez.
   const erros: string[] = [];
   if (!nome) erros.push('Nome obrigatório.');
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) erros.push('E-mail inválido.');
@@ -205,15 +224,19 @@ export async function cadastrar(dados: DadosCadastro) {
   const existing = db.prepare('SELECT id FROM usuarios WHERE email = ?').get(email);
   if (existing) throw new AppError(400, 'E-mail já cadastrado.', { errors: ['E-mail já cadastrado.'] });
 
+  // Só depois de tudo validado a senha vira hash. Oficina começa pendente (o administrador aprova); cliente já entra ativo.
   const hash = await bcrypt.hash(senha as string, 10);
   const status = tipo === 'oficina' ? 'pendente_aprovacao' : 'ativo';
 
   // CPF, CNPJ ou e-mail repetidos esbarram na UNIQUE do banco (409 no tratarErros).
   const uid = comMensagemDeFalha('Erro ao cadastrar.', () => {
+    // Transação: o usuário e o registro de cliente ou oficina são gravados juntos; se o segundo INSERT falhar,
+    // o primeiro é desfeito.
     const transaction = db.transaction(() => {
       const result = db
         .prepare('INSERT INTO usuarios (nome, email, senha, telefone, tipo, status) VALUES (?, ?, ?, ?, ?, ?)')
         .run(nome, email, hash, telefone || null, tipo, status);
+      // lastInsertRowid é o id que o banco acabou de gerar para o novo usuário.
       const novoId = result.lastInsertRowid as number;
 
       if (tipo === 'cliente') {
@@ -350,6 +373,7 @@ export function removerFoto(usuarioId: number): void {
  * @throws {AppError} 400 se o nome for inválido, a UF da oficina não existir, a senha atual não conferir ou a nova senha for fraca.
  */
 export async function atualizarPerfil(usuarioId: number, tipo: string, dados: DadosPerfil) {
+  // Desestruturação: tira os campos do objeto dados para variáveis com o mesmo nome.
   const { nome, telefone, senha_atual, senha_nova, senha_nova2 } = dados;
 
   // Validações básicas
@@ -436,6 +460,7 @@ export async function solicitarRedefinicaoSenha(email?: string): Promise<void> {
   if (!user) return;
 
   // Gerar token
+  // 32 bytes aleatórios e criptograficamente seguros, escritos em hexadecimal (64 caracteres): impossível de adivinhar.
   const token = crypto.randomBytes(32).toString('hex');
   const expires = Date.now() + 30 * 60 * 1000; // 30 minutos
   resetTokens.set(token, { userId: user.id, expires });
@@ -451,6 +476,7 @@ export async function solicitarRedefinicaoSenha(email?: string): Promise<void> {
       from: `"TechMotors" <${process.env.EMAIL_USER || 'techmotors@email.com'}>`,
       to: user.email,
       subject: '🔐 Redefinir senha — TechMotors',
+      // O corpo do e-mail é HTML montado com template string: ${...} insere o nome do usuário e o link.
       html: `
           <div style="font-family:sans-serif;max-width:500px;margin:0 auto;padding:2rem">
             <h2 style="color:#1E40AF">TechMotors</h2>
@@ -495,6 +521,7 @@ export async function redefinirSenha(dados: DadosRedefinicao): Promise<void> {
 
   const data = resetTokens.get(token);
   if (!data) throw new AppError(400, 'Token inválido ou expirado.');
+  // Date.now() é o instante atual em milissegundos. Passado o prazo, o token é apagado e recusado.
   if (Date.now() > data.expires) {
     resetTokens.delete(token);
     throw new AppError(400, 'Token expirado. Solicite um novo.');
@@ -519,5 +546,6 @@ export async function redefinirSenha(dados: DadosRedefinicao): Promise<void> {
  */
 export function tokenDeRedefinicaoValido(token: string): boolean {
   const data = resetTokens.get(token);
+  // !! converte qualquer valor em true ou false (objeto encontrado vira true; undefined vira false).
   return !!data && Date.now() <= data.expires;
 }

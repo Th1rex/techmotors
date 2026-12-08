@@ -1,15 +1,29 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de integração: usa um banco SQLite de verdade, criado numa pasta temporária com os dados
+ * de demonstração (seed), e chama as funções do service diretamente, sem passar pelo HTTP.
+ */
+
 /**
  * admin.service: aprovação de oficinas (registra o administrador e ativa a conta; 404 para id inexistente;
  * não reativa um cliente), rejeição com motivo, moderação de avaliações (ocultar tira da nota, restaurar
  * devolve) e alteração de status de usuários, sem permitir mexer na própria conta ou em outro admin.
+ * Também confere que a listagem e o detalhe de usuários não devolvem o hash da senha.
  */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // Banco temporário com o seed padrão: o teste nunca toca no banco local.
+// mkdtempSync cria uma pasta temporária com nome único (os.tmpdir() é a pasta de temporários do sistema).
 const pastaTeste = fs.mkdtempSync(path.join(os.tmpdir(), 'techmotors-admin-'));
 
 const ADMIN = 1; // seed
@@ -17,9 +31,11 @@ const OFICINA_PENDENTE = 8; // Auto Center Brasília (seed)
 const OFICINA_AVALIADA = 7; // Mecânica do Zé: única avaliação do seed (5 estrelas)
 
 let db: any;
+// typeof import(...) só descreve o tipo do módulo para o TypeScript; o módulo de verdade é carregado no beforeAll.
 let adminService: typeof import('../src/services/admin.service');
 let AppError: typeof import('../src/errors/AppError').AppError;
 
+// Auxiliar: executa a função e devolve o erro que ela lançar. Se nenhum erro acontecer, o próprio teste falha.
 function erroDe(fn: () => unknown): any {
   try {
     fn();
@@ -29,6 +45,9 @@ function erroDe(fn: () => unknown): any {
   throw new Error('A função deveria ter lançado um erro.');
 }
 
+// beforeAll roda uma vez, antes de todos os testes do arquivo. Primeiro aponta DB_PATH para o banco temporário
+// e só depois carrega o database com await import(...). Um import no topo do arquivo abriria o banco antes,
+// no caminho padrão (o banco local).
 beforeAll(async () => {
   process.env.DB_PATH = path.join(pastaTeste, 'techmotors.db');
   const database = await import('../src/config/database');
@@ -89,6 +108,18 @@ describe('moderação de avaliações', () => {
 });
 
 describe('usuários', () => {
+  it('a listagem e o detalhe de usuários não devolvem o hash da senha', () => {
+    const lista = adminService.listarUsuarios({}) as Record<string, unknown>[];
+    expect(lista.length).toBeGreaterThan(0);
+    for (const usuario of lista) expect(usuario).not.toHaveProperty('senha');
+
+    for (const id of [2, OFICINA_AVALIADA]) {
+      const { user } = adminService.buscarUsuario(id) as { user: Record<string, unknown> };
+      expect(user).not.toHaveProperty('senha');
+      expect(user).toMatchObject({ id, email: expect.any(String), tipo: expect.any(String) });
+    }
+  });
+
   it('recusa status fora da lista e usuário inexistente', () => {
     const statusInvalido = erroDe(() => adminService.alterarStatusUsuario(ADMIN, 2, 'pendente_aprovacao'));
     expect(statusInvalido).toBeInstanceOf(AppError);

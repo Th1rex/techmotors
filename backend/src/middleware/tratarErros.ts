@@ -1,9 +1,21 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Os dois middlewares por onde passam todos os erros da API:
+ * - capturarErros envolve as rotas e encaminha qualquer erro que aconteça nelas;
+ * - tratarErros é o último middleware do server.ts e transforma o erro na resposta JSON
+ *   { error: "mensagem" } com o status HTTP certo.
+ * O Express reconhece um middleware de erro por ele ter 4 parâmetros: (err, req, res, next).
+ */
+
 import { Request, Response, NextFunction } from 'express';
 
 import { AppError, ehErroDeUnicidade } from '../errors/AppError';
 
 import type { AuthRequest } from './auth';
 
+// type cria um apelido para um tipo. Manipulador é o formato de uma função de rota: (req, res, next).
 type Manipulador = (req: AuthRequest, res: Response, next: NextFunction) => unknown;
 
 /**
@@ -14,6 +26,8 @@ type Manipulador = (req: AuthRequest, res: Response, next: NextFunction) => unkn
  * @returns Middleware assíncrono compatível com o Express que intercepta rejeições e erros lançados.
  */
 export function capturarErros(manipulador: Manipulador) {
+  // Devolve uma nova função que chama a rota original dentro de try/catch (async/await também captura
+  // erros de código assíncrono). next(err), com um argumento, pula as rotas e vai direto ao tratarErros.
   return async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       await manipulador(req, res, next);
@@ -70,6 +84,7 @@ function statusDeErroDoExpress(err: unknown): number | null {
  * @returns Sem retorno direto; finaliza a resposta HTTP com o código e mensagem adequados.
  */
 export function tratarErros(err: unknown, _req: Request, res: Response, next: NextFunction): void {
+  // Se a resposta já começou a ser enviada não dá mais para trocar o status; o Express encerra a conexão.
   if (res.headersSent) {
     next(err);
     return;

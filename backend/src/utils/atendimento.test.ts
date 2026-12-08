@@ -1,7 +1,19 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de unidade: testa as funções de um único arquivo (o de mesmo nome, sem o .test),
+ * sem banco de dados e sem servidor.
+ */
+
 /**
  * utils/atendimento: transições permitidas (TRANSICOES_ATENDIMENTO), validação e normalização dos itens
  * da OS, limites dos textos do registro e totais calculados em centavos, sem cobrar peças retiradas.
  */
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -20,6 +32,7 @@ describe('fluxo de atendimento', () => {
 
   it('rejeita ações desconhecidas, inclusive nomes herdados de Object', () => {
     expect(obterTransicaoAtendimento('apagar')).toBeNull();
+    // "constructor" existe em todo objeto do JavaScript; o teste garante que ele não é aceito como ação.
     expect(obterTransicaoAtendimento('constructor')).toBeNull();
     expect(obterTransicaoAtendimento(undefined)).toBeNull();
   });

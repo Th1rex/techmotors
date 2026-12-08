@@ -1,3 +1,17 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de rotas: recebe a requisição HTTP, chama uma função do service e devolve a resposta.
+ * Aqui não há regra de negócio nem SQL (isso fica em services/).
+ * - Router() cria um conjunto de rotas que o server.ts liga a um prefixo (ex.: /api/cliente).
+ * - router.get, post, put e delete seguem os verbos HTTP: GET busca, POST cria, PUT altera, DELETE remove.
+ * - Dentro da rota: req.params são partes da URL (/agendamento/:id), req.query vem depois do ? na URL
+ *   (?data=2026-12-10), req.body são os dados JSON enviados e req.user é o usuário do token.
+ * - res.json(...) responde em JSON (status 200 por padrão); res.status(201) indica "registro criado".
+ * - "import * as xService" junta todas as funções exportadas do service num objeto (ex.: clienteService.listarVeiculos).
+ */
+
 /**
  * Rotas de /api/auth: login, cadastro, perfil, foto e recuperação de senha.
  *
@@ -22,6 +36,8 @@ const router = Router();
  * Gera nomes únicos prefixados pelo ID do usuário autenticado e timestamp atual.
  */
 const storage = multer.diskStorage({
+  // O Multer recebe arquivos enviados por formulário (multipart). cb (callback) devolve a resposta ao Multer
+  // no formato cb(erro, valor). O _ no início de um parâmetro indica que ele não é usado.
   destination: (_req, _file, cb) => cb(null, authService.PASTA_UPLOADS),
   filename: (req: any, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
@@ -35,6 +51,7 @@ const storage = multer.diskStorage({
  */
 const upload = multer({
   storage,
+  // 5 * 1024 * 1024 bytes = 5 MB.
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
   fileFilter: (_req, file, cb) => {
     const allowed = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -85,6 +102,7 @@ router.post(
  * @returns Dados básicos do usuário logado.
  */
 router.get('/me', autenticar, (req: AuthRequest, res: Response) => {
+  // Rota sem capturarErros: só devolve o que o autenticar já colocou em req.user, não há o que falhar.
   res.json({ user: req.user });
 });
 
@@ -102,6 +120,7 @@ router.get(
   '/perfil',
   autenticar,
   capturarErros((req: AuthRequest, res: Response) => {
+    // O ! em req.user! avisa ao TypeScript que user existe com certeza aqui (o autenticar, logo antes, garante).
     res.json(authService.buscarPerfil(req.user!.id));
   })
 );
@@ -222,4 +241,5 @@ router.get('/verificar-token-reset/:token', (req: Request, res: Response) => {
   res.json({ valido: authService.tokenDeRedefinicaoValido(req.params.token) });
 });
 
+// O server.ts importa este router e o liga ao prefixo da URL.
 export default router;

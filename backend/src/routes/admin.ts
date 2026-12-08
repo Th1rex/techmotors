@@ -1,3 +1,17 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de rotas: recebe a requisição HTTP, chama uma função do service e devolve a resposta.
+ * Aqui não há regra de negócio nem SQL (isso fica em services/).
+ * - Router() cria um conjunto de rotas que o server.ts liga a um prefixo (ex.: /api/cliente).
+ * - router.get, post, put e delete seguem os verbos HTTP: GET busca, POST cria, PUT altera, DELETE remove.
+ * - Dentro da rota: req.params são partes da URL (/agendamento/:id), req.query vem depois do ? na URL
+ *   (?data=2026-12-10), req.body são os dados JSON enviados e req.user é o usuário do token.
+ * - res.json(...) responde em JSON (status 200 por padrão); res.status(201) indica "registro criado".
+ * - "import * as xService" junta todas as funções exportadas do service num objeto (ex.: clienteService.listarVeiculos).
+ */
+
 /**
  * Rotas de /api/admin: dashboard e CSV, aprovação de oficinas, gestão de usuários, ranking,
  * moderação de avaliações e notificações.
@@ -12,6 +26,8 @@ import { capturarErros } from '../middleware/tratarErros';
 import * as adminService from '../services/admin.service';
 
 const router = Router();
+// router.use registra middlewares para TODAS as rotas deste arquivo: primeiro confere o token (autenticar),
+// depois o perfil do usuário (exigirTipo).
 router.use(autenticar, exigirTipo('admin'));
 
 /**
@@ -30,6 +46,8 @@ router.get(
     res
       .status(200)
       .setHeader('Content-Type', 'text/csv; charset=utf-8')
+      // Content-Disposition "attachment" faz o navegador baixar o arquivo em vez de exibi-lo. O caractere invisível no início
+      // do texto (BOM) avisa ao Excel que o arquivo está em UTF-8, para os acentos aparecerem certos.
       .setHeader('Content-Disposition', 'attachment; filename="techmotors-metricas-admin.csv"')
       .send(`\uFEFF${csv}`);
   })
@@ -284,4 +302,5 @@ router.post(
   })
 );
 
+// O server.ts importa este router e o liga ao prefixo da URL.
 export default router;

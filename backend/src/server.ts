@@ -1,3 +1,14 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Este é o primeiro arquivo executado: "npm start" roda node dist/server.js (este arquivo já compilado).
+ * Express é a biblioteca que transforma o Node em servidor web: recebe requisições HTTP (GET, POST,
+ * PUT, DELETE) e devolve respostas. Ele trabalha com middlewares: funções (req, res, next) por onde a
+ * requisição passa em fila. req é o que chegou, res é a resposta e next() passa para o próximo da fila.
+ * Quando um middleware responde e não chama next(), a fila termina ali.
+ */
+
 /**
  * Ponto de entrada da API TechMotors (Express + TypeScript).
  *
@@ -11,12 +22,15 @@
  *   7. fallback da SPA (index.html) ou 404 em JSON para /api inexistente;
  *   8. tratamento central de erros (tratarErros), sempre por último.
  */
+// Imports trazem código de bibliotecas e de outros arquivos. 'dotenv/config' lê o arquivo .env e preenche
+// process.env antes de tudo, para as configurações já estarem disponíveis.
 import 'dotenv/config';
 import path from 'path';
 
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 
+// Arquivos do próprio projeto (caminhos relativos que começam com ./).
 import { initDatabase } from './config/database';
 import { tratarErros } from './middleware/tratarErros';
 import authRoutes from './routes/auth';
@@ -27,6 +41,7 @@ import adminRoutes from './routes/admin';
 // Inicializar banco de dados (cria tabelas + seed se necessário)
 initDatabase();
 
+// app é o servidor. PORT é a porta onde ele atende: a definida no .env (ou pelo Render) ou 3000.
 const app = express();
 const PORT = process.env.PORT || 3000;
 
@@ -61,6 +76,8 @@ app.use((_req: Request, res: Response, next: NextFunction) => {
 });
 
 // ─── RATE LIMITING ──────────────────────────────────
+// Map é um dicionário em memória (chave -> valor): para cada IP + e-mail, guarda quantas tentativas
+// houve e quando a contagem volta a zero.
 const rateLimitStore = new Map<string, { count: number; resetTime: number }>();
 
 /**
@@ -99,6 +116,8 @@ function rateLimit(maxRequests: number, windowMs: number) {
     const now = Date.now();
     const record = rateLimitStore.get(key);
 
+    // Primeira tentativa ou janela vencida: começa a contar de novo. Dentro do limite: soma 1 e segue.
+    // Acima do limite: responde 429 (muitas requisições) e a requisição para aqui.
     if (!record || now > record.resetTime) {
       rateLimitStore.set(key, { count: 1, resetTime: now + windowMs });
       next();
@@ -146,6 +165,8 @@ app.use(express.urlencoded({ extended: true }));
  * @returns Novo valor com todas as propriedades textuais higienizadas.
  */
 function sanitizeValue(val: any): any {
+  // Função recursiva: texto é limpo na hora; lista ou objeto faz a função chamar a si mesma para cada
+  // item, até chegar aos textos lá dentro.
   if (typeof val === 'string') {
     return val
       .replace(/<script[^>]*>.*?<\/script>/gi, '')
@@ -183,6 +204,8 @@ app.use('/api/auth/esqueci-senha', rateLimit(5, 60 * 60 * 1000)); // 5 por hora
 app.use('/api/auth/cadastro', rateLimit(8, 60 * 60 * 1000)); // 8 por hora
 
 // Rotas da API
+// Cada grupo de rotas fica num arquivo de routes/. Ex.: GET /api/cliente/veiculos vai para routes/cliente.ts,
+// que trata o caminho /veiculos.
 app.use('/api/auth', authRoutes);
 app.use('/api/cliente', clienteRoutes);
 app.use('/api/oficina', oficinaRoutes);
@@ -213,4 +236,5 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
+// Exporta o app para os testes (Supertest) fazerem requisições sem abrir uma porta de rede.
 export default app;

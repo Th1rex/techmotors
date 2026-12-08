@@ -1,3 +1,20 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * Telas de login, cadastro, "Meu Perfil", "Esqueci minha senha" e "Redefinir senha".
+ * Como as telas são desenhadas (o mesmo padrão em todas as funções render...):
+ * 1. render...(el) recebe o elemento #app-content (a área central da página);
+ * 2. mostra "Carregando..." e busca os dados com await api('/rota') (função de api.js);
+ * 3. monta o HTML com template strings (texto entre crases, com ${valor} dentro). lista.map(...) transforma
+ *    cada item em um trecho de HTML e .join('') junta todos num texto só;
+ * 4. el.innerHTML = html troca o conteúdo da tela;
+ * 5. addEventListener liga os formulários e botões às funções que reagem ao clique ou ao envio.
+ * Todo texto que veio do banco passa por escapeHtml() antes de entrar no HTML (proteção contra XSS).
+ */
+
 /**
  * Telas de acesso e conta, comuns aos três perfis: login, cadastro (cliente com CPF ou oficina com CNPJ),
  * "Meu Perfil" (dados, foto e senha; para a oficina, também endereço e localização) e recuperação
@@ -50,6 +67,9 @@ function renderLogin(el) {
       </div>
     </div>`;
 
+  // Ao enviar o formulário: o botão é desativado (evita clique duplo), o e-mail e a senha vão para
+  // POST /api/auth/login e, se der certo, o token é salvo (setAuth) e o usuário vai para o painel do seu perfil.
+  // O finally roda sempre, com sucesso ou erro, e reativa o botão.
   document.getElementById('form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = document.querySelector('#form-login button[type="submit"]');
@@ -278,6 +298,8 @@ function renderCadastro(el, params) {
  * @returns {boolean} `true` quando o CPF é matematicamente válido.
  */
 function validarCpfCadastro(valor) {
+  // Mesma regra de CPF do back-end (utils/documentos.ts), repetida aqui para avisar o usuário enquanto
+  // ele digita. A validação que vale de verdade é a do servidor: o navegador pode ser burlado.
   const cpf = valor.replace(/\D/g, '');
   if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
   const calcularDigito = (base, pesos) => {
@@ -366,6 +388,7 @@ function validarDocumentoCadastro(input, validar, mostrarVazio = false) {
   const valido = validar(input.value);
   const temValor = input.value.replace(/[^a-zA-Z0-9]/g, '').length > 0;
   const invalido = !valido && (temValor || mostrarVazio);
+  // classList.toggle(classe, condição) liga ou desliga a classe: is-invalid deixa o campo vermelho e is-valid verde (Bootstrap).
   input.classList.toggle('is-invalid', invalido);
   input.classList.toggle('is-valid', valido);
   return valido;
@@ -379,6 +402,7 @@ function validarDocumentoCadastro(input, validar, mostrarVazio = false) {
  * @returns {void}
  */
 function alternarTipoCad(tipo) {
+  // style.display = 'none' esconde um bloco; '' volta a mostrar. Assim o mesmo formulário serve para cliente e oficina.
   document.getElementById('cad-tipo').value = tipo;
   document.getElementById('campo-cpf-wrap').style.display = tipo === 'cliente' ? '' : 'none';
   document.getElementById('campo-cnpj-wrap').style.display = tipo === 'oficina' ? '' : 'none';
@@ -401,6 +425,7 @@ function alternarTipoCad(tipo) {
 function togglePass(id, btn) {
   const inp = document.getElementById(id);
   const ico = btn.querySelector('i');
+  // Trocar o type do campo entre password (pontinhos) e text (texto visível) mostra ou esconde a senha.
   if (inp.type === 'password') { inp.type = 'text'; ico.className = 'bi bi-eye-slash'; }
   else { inp.type = 'password'; ico.className = 'bi bi-eye'; }
 }

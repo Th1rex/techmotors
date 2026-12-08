@@ -292,43 +292,80 @@ Execute o comando na raiz do repositório (`techmotors`).
 techmotors/
 ├── backend/
 │   ├── src/
-│   │   ├── server.ts            Servidor + middlewares de segurança
-│   │   ├── config/database.ts   SQLite + schema + seed
-│   │   ├── middleware/auth.ts   JWT + controle de acesso
-│   │   ├── utils/
-│   │   │   ├── documentos.ts    Validação de CPF e CNPJ (+ testes)
-│   │   │   └── csv.ts           Geração de CSV para exportação (+ testes)
-│   │   └── routes/
-│   │       ├── auth.ts          Login, cadastro, perfil, foto, reset senha
-│   │       ├── cliente.ts       Busca, agendamento, veículos, favoritos, histórico
-│   │       ├── oficina.ts       Agenda, solicitações, serviços, métricas, notificações
-│   │       └── admin.ts         Dashboard, aprovações, usuários, ranking, moderação
-│   ├── tests/setup.ts           Configuração dos testes (Vitest)
-│   ├── data/                    Banco SQLite (auto-gerado)
-│   ├── .env.example             Variáveis de ambiente
-│   ├── .eslintrc.json           Configuração ESLint
-│   ├── .prettierrc              Configuração Prettier
+│   │   ├── server.ts                       Entrada da API: middlewares de segurança, rotas
+│   │   │                                   e, por último, o tratarErros
+│   │   ├── config/
+│   │   │   └── database.ts                 Conexão única com o SQLite (node:sqlite),
+│   │   │                                   schema, seed e migrações
+│   │   ├── errors/
+│   │   │   └── AppError.ts                 Erro de regra de negócio com status HTTP
+│   │   ├── middleware/
+│   │   │   ├── auth.ts                     JWT (gerarToken, autenticar) e exigirTipo
+│   │   │   └── tratarErros.ts              Tratador central: AppError → status dele,
+│   │   │                                   duplicidade → 409, resto → 500 genérico
+│   │   ├── routes/                         Só HTTP, sem SQL: recebem, chamam o service, respondem
+│   │   │   ├── auth.ts                     /api/auth: login, cadastro, perfil, foto, senha
+│   │   │   ├── cliente.ts                  /api/cliente: busca, horários, agendamento,
+│   │   │   │                               veículos, avaliações, favoritos, notificações
+│   │   │   ├── oficina.ts                  /api/oficina: agenda, quadro, OS, serviços,
+│   │   │   │                               bloqueios, métricas (exige oficina aprovada)
+│   │   │   └── admin.ts                    /api/admin: painel, aprovações, usuários, ranking
+│   │   ├── services/                       Regras de negócio e SQL (sem req nem res)
+│   │   │   ├── auth.service.ts             Login, cadastro, perfil, foto, recuperação de senha
+│   │   │   ├── cliente.service.ts          Busca, perfil da oficina, veículos, avaliações,
+│   │   │   │                               favoritos e notificações
+│   │   │   ├── oficina.service.ts          Aprovação (exigirOficinaAprovada), perfil,
+│   │   │   │                               serviços, disponibilidade, bloqueios, métricas
+│   │   │   ├── agendamento.service.ts      Horários, calendário, agendar e cancelar,
+│   │   │   │                               fluxo de atendimento, registro e OS
+│   │   │   └── admin.service.ts            Painel, aprovações, usuários, ranking, moderação
+│   │   └── utils/                          Funções puras sem banco, com .test.ts ao lado
+│   │       ├── atendimento.ts              TRANSICOES_ATENDIMENTO (máquina de estados),
+│   │       │                               validação de itens e totais da OS
+│   │       ├── datas.ts                    Fuso de Brasília e formato dd/mm/aaaa
+│   │       ├── documentos.ts               CPF e CNPJ: validação, formatação e máscara
+│   │       ├── enderecos.ts                As 27 UFs e a validação da sigla
+│   │       └── csv.ts                      CSV com proteção contra fórmulas
+│   ├── tests/                              Vitest + Supertest, com banco temporário
+│   │   ├── agendamento.service.test.ts     Agendar, recusas, grade do dia e calendário
+│   │   ├── oficina.service.test.ts         Validação das datas de bloqueio
+│   │   ├── admin.service.test.ts           Aprovações, moderação e status de usuários
+│   │   ├── fluxo-atendimento.test.ts       Pela API: quadro, transições, registro e OS
+│   │   ├── erros-unicidade.test.ts         tratarErros e registros duplicados (409)
+│   │   ├── migracao-horario-ativo.test.ts  Migração do índice de horário ativo
+│   │   ├── uf-e-busca.test.ts              UF pela API e busca por proximidade
+│   │   ├── setup.ts                        Variáveis de ambiente dos testes
+│   │   └── node-sqlite.ts                  Carrega o node:sqlite no Vitest
+│   ├── data/                               Banco SQLite (auto-gerado)
+│   ├── .env.example                        Variáveis de ambiente
+│   ├── .eslintrc.json                      Configuração ESLint
+│   ├── .prettierrc                         Configuração Prettier
+│   ├── vitest.config.ts                    Configuração dos testes
 │   ├── package.json
 │   └── tsconfig.json
 ├── frontend/
-│   ├── index.html               SPA (Single Page Application)
-│   ├── css/style.css            Design system
-│   ├── img/icon.svg             Ícone da aplicação
-│   ├── uploads/                 Fotos de perfil e dos atendimentos
+│   ├── index.html                          SPA (Single Page Application)
+│   ├── css/style.css                       Design system
+│   ├── img/icon.svg                        Ícone da aplicação
+│   ├── uploads/                            Fotos de perfil e dos atendimentos
 │   └── js/
-│       ├── api.js               HTTP helper + utilitários
-│       ├── app.js               Router + navbar
-│       ├── pages-auth.js        Login, cadastro, perfil, recuperação
-│       ├── pages-cliente.js     Todas as telas do cliente
-│       ├── pages-oficina.js     Todas as telas da oficina
-│       └── pages-admin.js       Todas as telas do admin
-├── docs/                        Documentação completa (TCC)
-├── lefthook.yml                 Hooks de pré-commit
-├── render.yaml                  Deploy no Render (Blueprint)
-├── .editorconfig                Padrões de editor
-├── CONTRIBUTING.md              Guia de contribuição
+│       ├── api.js                          HTTP helper + utilitários
+│       ├── app.js                          Router + navbar
+│       ├── pages-auth.js                   Login, cadastro, perfil, recuperação
+│       ├── pages-cliente.js                Todas as telas do cliente
+│       ├── pages-oficina.js                Todas as telas da oficina
+│       └── pages-admin.js                  Todas as telas do admin
+├── docs/                                   Documentação completa (TCC)
+├── lefthook.yml                            Hooks de pré-commit
+├── render.yaml                             Deploy no Render (Blueprint)
+├── .editorconfig                           Padrões de editor
+├── CONTRIBUTING.md                         Guia de contribuição
 └── README.md
 ```
+
+### Arquitetura em camadas
+
+O back-end segue o caminho **middleware → rota → service → banco**. Os middlewares do `server.ts` e de `middleware/auth.ts` filtram a requisição (segurança, token e perfil); a rota em `routes/` só lê a requisição, chama uma função do service e devolve a resposta; o service em `services/` aplica a regra de negócio e executa o SQL pela conexão de `config/database.ts`. Quando uma regra é violada, o service lança `AppError(status, mensagem)`; o `capturarErros`, que envolve as rotas, repassa o erro ao `tratarErros`, único ponto que monta a resposta de erro: `AppError` sai com o próprio status, registro duplicado vira 409 e qualquer outra falha vira 500 genérico, sem detalhes do banco. A explicação completa, com exemplos, está em [docs/refatoracao-camadas.md](docs/refatoracao-camadas.md).
 
 ## Documentação
 

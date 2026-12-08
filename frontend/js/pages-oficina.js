@@ -1,3 +1,22 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * Telas do perfil oficina: aguardando aprovação, agenda da semana, quadro de solicitações (kanban) com o
+ * registro do atendimento (fotos, relato, peças e mão de obra), Ordem de Serviço para impressão,
+ * disponibilidade, bloqueios, serviços, perfil, métricas e notificações.
+ * Como as telas são desenhadas (o mesmo padrão em todas as funções render...):
+ * 1. render...(el) recebe o elemento #app-content (a área central da página);
+ * 2. mostra "Carregando..." e busca os dados com await api('/rota') (função de api.js);
+ * 3. monta o HTML com template strings (texto entre crases, com ${valor} dentro). lista.map(...) transforma
+ *    cada item em um trecho de HTML e .join('') junta todos num texto só;
+ * 4. el.innerHTML = html troca o conteúdo da tela;
+ * 5. addEventListener liga os formulários e botões às funções que reagem ao clique ou ao envio.
+ * Todo texto que veio do banco passa por escapeHtml() antes de entrar no HTML (proteção contra XSS).
+ */
+
 /**
  * Telas do perfil Oficina: aguardo da aprovação, agenda da semana, quadro de solicitações com o modal
  * de registro do atendimento (fotos, relato e itens), ordem de serviço para impressão, disponibilidade,
@@ -143,6 +162,8 @@ async function renderOficinaAgenda(el, params) {
 // Quadro de solicitações (kanban) e registro do serviço feito pela oficina:
 // fotos, relato, peças, produtos e mão de obra. O cliente acompanha só o status.
 
+// const define valores fixos usados por várias funções. Cada objeto descreve uma coluna do quadro:
+// o status que ela mostra, o título, o ícone (Bootstrap Icons) e o texto para quando estiver vazia.
 const COLUNAS_QUADRO = [
   { status: 'solicitado', titulo: 'Demanda', descricao: 'Novas solicitações', icone: 'bi-inbox', vazio: 'Nenhuma solicitação nova.' },
   { status: 'confirmado', titulo: 'Confirmados', descricao: 'Aguardando o veículo', icone: 'bi-calendar-check', vazio: 'Nenhum veículo aguardado.' },
@@ -340,6 +361,8 @@ function cardQuadroAtendimento(a) {
  */
 async function executarAcaoAtendimento(id, acao) {
   let motivo = '';
+  // prompt abre uma caixa para digitar o motivo; se o usuário cancelar, ele devolve null e nada acontece.
+  // As outras ações só pedem confirmação, com a pergunta definida em ACOES_ATENDIMENTO.
   if (acao === 'recusar' || acao === 'cancelar') {
     motivo = prompt(acao === 'recusar' ? 'Motivo da recusa:' : 'Motivo do cancelamento (opcional):');
     if (motivo === null) return;
@@ -400,6 +423,8 @@ async function recarregarTelaOficina() {
  * @returns {HTMLElement} Elemento DOM do modal `#modal-atendimento`.
  */
 function garantirModalAtendimento() {
+  // Modal é a janela que abre por cima da página (componente do Bootstrap). Ele é criado só na primeira vez;
+  // nas próximas, o mesmo elemento é reaproveitado.
   let modalEl = document.getElementById('modal-atendimento');
   if (modalEl) return modalEl;
 
@@ -480,6 +505,7 @@ async function abrirAtendimento(id) {
     document.getElementById('modal-atendimento-titulo').innerHTML = '<i class="bi bi-clipboard2-check"></i> Atendimento';
     body.innerHTML = '<div class="loading">Carregando...</div>';
     document.getElementById('modal-atendimento-footer').innerHTML = '';
+    // bootstrap é o objeto global criado pelo bootstrap.bundle.min.js (carregado no index.html); .show() abre o modal.
     bootstrap.Modal.getOrCreateInstance(modalEl).show();
   }
   try {
@@ -899,6 +925,8 @@ async function excluirItemAtendimento(itemId) {
  */
 async function prepararFotoParaEnvio(arquivo) {
   try {
+    // Reduz a foto no navegador: desenha a imagem menor num <canvas> (uma área de desenho invisível) e
+    // exporta como JPEG com qualidade 85%. Assim o envio fica mais rápido e cabe no limite do servidor.
     const imagem = await createImageBitmap(arquivo, { imageOrientation: 'from-image' });
     const escala = Math.min(1, 1600 / Math.max(imagem.width, imagem.height));
     const canvas = document.createElement('canvas');
@@ -934,6 +962,8 @@ async function enviarFotosAtendimento(arquivos) {
     for (const arquivo of arquivos) {
       status.textContent = `Enviando ${enviadas + 1} de ${arquivos.length}...`;
       const foto = await prepararFotoParaEnvio(arquivo);
+      // FormData monta o corpo no formato multipart/form-data, o usado para enviar arquivos.
+      // O campo se chama "foto" porque é esse nome que o Multer espera no back-end (single('foto')).
       const formData = new FormData();
       formData.append('foto', foto, foto.name);
       await apiUpload(`/oficina/agendamento/${id}/fotos`, formData);

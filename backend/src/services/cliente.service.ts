@@ -1,3 +1,14 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de service: aqui ficam as regras de negócio e o SQL. As funções recebem dados simples (ids e
+ * objetos), nunca req ou res; por isso servem tanto para as rotas quanto para os testes automatizados.
+ * Quando uma regra é violada, a função lança um AppError e para ali mesmo.
+ * Este arquivo reúne o que o cliente faz além de agendar: vitrine e busca de oficinas, perfil público da
+ * oficina, veículos, avaliações, favoritos e notificações (usado por routes/cliente.ts).
+ */
+
 import db from '../config/database';
 import { AppError, comMensagemDeFalha, ehErroDeChaveEstrangeira } from '../errors/AppError';
 
@@ -44,6 +55,8 @@ export interface DadosAvaliacao {
  * @returns String limpa e sem acentuação para comparação insensível a caixa e acentos.
  */
 function normalizarBusca(value: unknown): string {
+  // NFD separa cada letra do seu acento (á vira a + acento); o replace seguinte apaga os acentos soltos.
+  // Assim "Mecânica" e "mecanica" ficam iguais na comparação.
   return String(value || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -60,6 +73,8 @@ function normalizarBusca(value: unknown): string {
 function listarCategoriasAtivas() {
   return db
     .prepare(
+      // JOIN junta linhas de tabelas relacionadas (serviço da oficina -> catálogo -> oficina -> usuário).
+      // DISTINCT tira as repetições. As letras os, cs, o e u são apelidos curtos das tabelas.
       `SELECT DISTINCT cs.categoria FROM oficina_servicos os
          JOIN catalogo_servicos cs ON cs.id=os.servico_id
          JOIN oficinas o ON o.usuario_id=os.oficina_id
@@ -85,6 +100,7 @@ export function carregarHome(lat: number, lng: number) {
   const categorias = listarCategoriasAtivas();
 
   let oficinas;
+  // isNaN = "não é um número". Se o cliente não liberou a localização, lat e lng chegam como NaN.
   if (!isNaN(lat) && !isNaN(lng)) {
     // Ordena por proximidade usando o quadrado da distância euclidiana em graus (aproximação planar rápida para ranking local).
     oficinas = db
@@ -128,6 +144,7 @@ export function buscarOficinas(filtros: FiltrosBusca) {
                LEFT JOIN oficina_servicos os ON os.oficina_id=o.usuario_id AND os.ativo=1
                LEFT JOIN catalogo_servicos cs ON cs.id=os.servico_id AND cs.ativo=1
                WHERE o.status_aprovacao='aprovada' AND u.status='ativo'`;
+  // O SQL é montado em partes conforme os filtros; params guarda, na mesma ordem, o valor de cada ?.
   const params: any[] = [];
   if (isFinite(lat) && isFinite(lng)) {
     // Calcula distância quadrática em relação às coordenadas do usuário para ordenar da mais próxima à mais distante.
@@ -146,6 +163,8 @@ export function buscarOficinas(filtros: FiltrosBusca) {
   const oficinasFiltradas = db
     .prepare(sql)
     .all(...params)
+    // filter percorre a lista e mantém só os itens para os quais a função devolve true. Os filtros de texto são
+    // feitos aqui, em JavaScript, para ignorar acentos (o SQLite não faz isso sozinho).
     .filter((oficina: any) => {
       const nomeOficina = normalizarBusca(oficina.nome_fantasia);
       const nomeServico = normalizarBusca(oficina.servico_nome);
@@ -176,6 +195,7 @@ export function buscarOficinas(filtros: FiltrosBusca) {
        JOIN catalogo_servicos cs ON cs.id=os.servico_id
        WHERE os.oficina_id=? AND os.ativo=1 AND cs.ativo=1 LIMIT 3`
   );
+  // forEach roda a função para cada oficina: anexa até 3 nomes de serviços (servicos_preview), usados nos cartões da busca.
   oficinas.forEach((o: any) => {
     o.servicos_preview = (stmtServicos.all(o.usuario_id) as any[]).map((s: any) => s.nome);
   });
@@ -264,6 +284,8 @@ interface VeiculoValidado {
  * @returns Objeto contendo `dados` normalizados em caso de sucesso ou `error` com a mensagem de validação.
  */
 function validarDadosVeiculo(body: DadosVeiculo): { error: string } | { dados: VeiculoValidado } {
+  // O tipo de retorno "{ error } | { dados }" significa "ou um, ou outro": quem chama testa com
+  // 'error' in resultado para saber se a validação falhou.
   const { placa, marca, modelo } = body;
   if (
     typeof placa !== 'string' ||
@@ -276,6 +298,8 @@ function validarDadosVeiculo(body: DadosVeiculo): { error: string } | { dados: V
     return { error: 'Placa, marca e modelo são obrigatórios.' };
   }
 
+  // Tira hífen e espaços e passa para maiúsculas. Depois as regex conferem os dois padrões de placa:
+  // antigo (3 letras + 4 números, ABC1234) e Mercosul (3 letras, número, letra, 2 números, ABC1D23).
   const placaSemSeparadores = placa.replace(/[\s-]/g, '').toUpperCase();
   const placaValida = /^[A-Z]{3}\d{4}$/.test(placaSemSeparadores) || /^[A-Z]{3}\d[A-Z]\d{2}$/.test(placaSemSeparadores);
   if (!placaValida) return { error: 'Placa inválida. Use ABC-1234 ou ABC1D23.' };
@@ -335,6 +359,7 @@ export function listarVeiculos(clienteId: number) {
  * @throws {AppError} Lança erro 400 se os dados forem inválidos, se a placa já estiver em uso ou se a conta do cliente for inválida, ou 500 em erro inesperado.
  */
 export function cadastrarVeiculo(clienteId: number, dados: DadosVeiculo): void {
+  // comMensagemDeFalha executa o bloco e transforma falhas inesperadas em erro 500 com esta mensagem.
   comMensagemDeFalha('Erro ao cadastrar veículo.', () => {
     const resultado = validarDadosVeiculo(dados);
     if ('error' in resultado) throw new AppError(400, resultado.error);
@@ -387,6 +412,8 @@ export function atualizarVeiculo(clienteId: number, veiculoId: number, dados: Da
         veiculoId,
         clienteId
       );
+    // changes = quantas linhas o UPDATE alterou. Zero significa que o veículo não existe ou é de outro
+    // cliente (o WHERE exige o cliente_id do usuário logado).
     if (atualizacao.changes === 0) throw new AppError(404, 'Veículo não encontrado.');
   });
 }
@@ -417,6 +444,8 @@ export function removerVeiculo(clienteId: number, veiculoId: number): void {
       );
     }
 
+    // Apaga na ordem dos dependentes: avaliações, depois agendamentos (aqui só restam cancelados) e por fim o
+    // veículo. Na ordem contrária, a FOREIGN KEY recusaria a exclusão.
     db.prepare('DELETE FROM avaliacoes WHERE agendamento_id IN (SELECT id FROM agendamentos WHERE veiculo_id=?)').run(
       veiculoId
     );
@@ -438,6 +467,7 @@ export function removerVeiculo(clienteId: number, veiculoId: number): void {
  */
 export function recalcularNotaOficina(oficinaId: number): void {
   db.prepare(
+    // Subconsultas: AVG calcula a média das estrelas e COUNT conta as avaliações, ignorando as ocultadas pela moderação.
     `UPDATE oficinas SET
         nota_media=(SELECT AVG(qtd_estrelas) FROM avaliacoes WHERE oficina_id=? AND ocultada=0),
         total_avaliacoes=(SELECT COUNT(*) FROM avaliacoes WHERE oficina_id=? AND ocultada=0)
@@ -508,6 +538,7 @@ export function listarFavoritos(clienteId: number) {
  */
 export function favoritarOficina(clienteId: number, oficinaId: number): void {
   garantirOficinaVisivel(oficinaId);
+  // INSERT OR IGNORE: se o favorito já existe (UNIQUE cliente + oficina), não faz nada em vez de dar erro.
   db.prepare('INSERT OR IGNORE INTO favoritos (cliente_id, oficina_id) VALUES (?, ?)').run(clienteId, oficinaId);
 }
 

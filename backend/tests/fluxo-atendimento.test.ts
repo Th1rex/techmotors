@@ -1,3 +1,13 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de integração pela API: faz requisições HTTP ao app Express com o Supertest, passando
+ * por rotas, middlewares e services, como o navegador faria. O banco é um SQLite temporário.
+ * Também cobre a migração "fluxo_atendimento_os": o banco temporário começa no formato antigo.
+ */
+
 /**
  * Fluxo de atendimento da oficina: migração fluxo_atendimento_os sem perda de dados, colunas do quadro,
  * transições sem pular etapas, isolamento entre oficinas, abertura da OS com número sequencial ao iniciar,
@@ -9,6 +19,9 @@ import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 
 import request from 'supertest';
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 // O app é importado só depois de criar um banco temporário no esquema anterior ao
@@ -16,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 const pastaTeste = fs.mkdtempSync(path.join(os.tmpdir(), 'techmotors-fluxo-'));
 const dbPath = path.join(pastaTeste, 'techmotors.db');
 const pastaFotos = path.join(__dirname, '../../frontend/uploads/atendimentos');
+// Imagem PNG de 1 x 1 pixel escrita em base64 (texto), usada para testar o envio de fotos.
 const PNG_1X1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64'
@@ -27,6 +41,8 @@ let tokenOficina: string;
 let tokenOutraOficina: string;
 const fotosEnviadas: string[] = [];
 
+// Cria as tabelas como eram antes da migração, usando o SQLite direto (DatabaseSync), e insere alguns registros.
+// Quando o app for importado, o database.ts encontra esse banco antigo e aplica as migrações.
 function criarBancoLegado() {
   const legado = new DatabaseSync(dbPath);
   legado.exec(`
@@ -103,6 +119,8 @@ function criarBancoLegado() {
   legado.close();
 }
 
+// Atalhos para as requisições mais repetidas (request(app) é o Supertest, que chama o app sem abrir porta).
+// "token = tokenOficina" é um valor padrão, usado quando o terceiro argumento não é informado.
 function acao(id: number, nome: string, token = tokenOficina) {
   return request(app)
     .post(`/api/oficina/solicitacoes/${id}/acao`)
@@ -114,6 +132,8 @@ function detalhes(id: number) {
   return request(app).get(`/api/oficina/agendamento/${id}`).set('Authorization', `Bearer ${tokenOficina}`);
 }
 
+// beforeAll roda uma vez, antes de todos os testes: cria o banco antigo, aponta DB_PATH para ele e só então
+// importa o app (que abre o banco e roda as migrações). Depois gera os tokens das duas oficinas.
 beforeAll(async () => {
   criarBancoLegado();
   process.env.DB_PATH = dbPath;
@@ -136,6 +156,7 @@ beforeAll(async () => {
   });
 });
 
+// afterAll roda uma vez, depois de todos os testes: apaga as fotos enviadas e a pasta temporária.
 afterAll(() => {
   for (const url of fotosEnviadas) fs.rmSync(path.join(pastaFotos, path.basename(url)), { force: true });
   try {

@@ -1,8 +1,17 @@
+# O QUE É ESTE ARQUIVO
+# .gitignore: lista do que o Git NÃO deve versionar (não vai para o GitHub).
+# Cada linha é um padrão de caminho; o asterisco (*) combina com qualquer nome.
+
+# Dependências baixadas pelo npm install: são recriadas a partir do package.json.
 node_modules/
+# JavaScript gerado pelo build do TypeScript (npm run build): pode ser gerado de novo a qualquer momento.
 dist/
+# Banco SQLite local e seus arquivos auxiliares do modo WAL (-shm e -wal): cada máquina tem o seu.
 backend/data/*.db
 backend/data/*.db-shm
 backend/data/*.db-wal
+# Fotos enviadas pelos usuários (perfil e atendimentos).
 frontend/uploads/
+# Variáveis de ambiente reais, com segredos (JWT_SECRET, senha do e-mail). O modelo sem segredos é o backend/.env.example.
 .env
 *.env.local

@@ -1,3 +1,12 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de integração pela API: faz requisições HTTP ao app Express com o Supertest, passando
+ * por rotas, middlewares e services, como o navegador faria. O banco é um SQLite temporário.
+ */
+
 /**
  * Tratamento de erros (tratarErros) e respostas pela API: AppError com status e extras, 500 genérico sem
  * expor o banco, 400 para JSON malformado, 409 para duplicidades (avaliação repetida, CPF), 422 fora da
@@ -9,22 +18,31 @@ import path from 'path';
 
 import express from 'express';
 import request from 'supertest';
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
+// vi traz as ferramentas de simulação, como vi.spyOn (espiona ou substitui uma função durante o teste).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { AppError } from '../src/errors/AppError';
 import { capturarErros, tratarErros } from '../src/middleware/tratarErros';
 
 // App real sobre um banco temporário com o seed padrão (nunca o banco local).
+// mkdtempSync cria uma pasta temporária com nome único (os.tmpdir() é a pasta de temporários do sistema).
 const pastaTeste = fs.mkdtempSync(path.join(os.tmpdir(), 'techmotors-erros-'));
 let app: any;
 let gerarToken: typeof import('../src/middleware/auth').gerarToken;
 
+// beforeAll roda uma vez, antes de todos os testes. DB_PATH aponta para o banco temporário antes de o
+// server ser importado, porque é ao importar o server que o banco é aberto e preparado.
 beforeAll(async () => {
   process.env.DB_PATH = path.join(pastaTeste, 'techmotors.db');
   app = (await import('../src/server')).default;
   gerarToken = (await import('../src/middleware/auth')).gerarToken;
 });
 
+// Gera um token válido para o cliente, sem precisar fazer login. "Bearer <token>" é o formato que o
+// middleware autenticar espera no cabeçalho Authorization.
 function comoCliente(id: number) {
   const token = gerarToken({ id, nome: 'Cliente', email: `cliente${id}@teste.com`, tipo: 'cliente', status: 'ativo' });
   return `Bearer ${token}`;
@@ -53,11 +71,13 @@ function erroDeUnicidade(colunas: string) {
   return new Error(`UNIQUE constraint failed: ${colunas}`);
 }
 
+// afterEach roda depois de cada teste. vi.restoreAllMocks desfaz os vi.spyOn, devolvendo as funções originais.
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
 describe('tratarErros: registros duplicados', () => {
+  // it.each roda o mesmo teste uma vez para cada linha da lista; o %s do título é trocado pelo primeiro valor da linha.
   it.each([
     ['agendamentos.oficina_id, agendamentos.data_hora', 'Esse horário acabou de ser ocupado. Escolha outro.'],
     ['avaliacoes.agendamento_id', 'Você já avaliou este agendamento.'],
@@ -113,6 +133,9 @@ describe('tratarErros: demais erros', () => {
   });
 });
 
+// request(app) é o Supertest: monta uma requisição HTTP para o app sem abrir uma porta de rede.
+// .get/.post definem o método e o caminho, .set adiciona um cabeçalho (o token em Authorization) e .send
+// envia o corpo em JSON. await espera a resposta, e res.status e res.body são conferidos com expect.
 describe('pela API: cliente', () => {
   it('avaliação repetida responde 409 sem expor o SQL', async () => {
     // Seed: o agendamento 4 do cliente 4 já está concluído e avaliado.

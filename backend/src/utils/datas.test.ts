@@ -1,7 +1,20 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de unidade: testa as funções de um único arquivo (o de mesmo nome, sem o .test),
+ * sem banco de dados e sem servidor.
+ */
+
 /**
  * utils/datas: datas de calendário no fuso de Brasília mesmo com o processo em UTC (hoje, mês atual,
  * segunda-feira da semana), soma de dias atravessando mês, ano e 29 de fevereiro e o formato dd/mm/aaaa.
  */
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
+// As funções recebem a data "agora" como parâmetro; assim o teste escolhe o instante, sem depender do relógio.
 import { describe, expect, it } from 'vitest';
 
 import { formatarDataBR, hoje, mesAtual, segundaFeiraDaSemana, somarDias } from './datas';

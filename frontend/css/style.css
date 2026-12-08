@@ -1,3 +1,14 @@
+/* O QUE É ESTE ARQUIVO
+   Tipo de arquivo: CSS (.css), a linguagem que define a aparência da página: cores, tamanhos, espaços,
+   fontes e animações. Ele complementa o Bootstrap (carregado antes, no index.html) com a identidade
+   visual do TechMotors.
+   Como ler uma regra CSS:  seletor { propriedade: valor; }
+   - .nome seleciona os elementos com class="nome"; #nome seleciona o elemento com id="nome";
+   - :hover vale quando o mouse está em cima; ::before e ::after criam um "elemento extra" só visual;
+   - quando duas regras valem para o mesmo elemento, vence a mais específica ou, empatando, a que vem depois.
+   Comentários em CSS ficam entre barra-asterisco e asterisco-barra.
+*/
+
 /* ═══════════════════════════════════════════════════════════
    TechMotors Design System v2.0 — Premium Automotive UX
    Organização: variáveis (:root) > base e utilitários > componentes (botões, cards, chips de horário,
@@ -6,6 +17,9 @@
    ═══════════════════════════════════════════════════════════ */
 
 /* ── Variáveis de design: paleta, espaçamentos, raios, sombras e transições ── */
+/* Variáveis CSS (custom properties): cada --nome guarda um valor reutilizado no arquivo todo com var(--nome).
+   Para trocar uma cor do sistema inteiro, basta mudar aqui. :root é a raiz da página (a tag <html>).
+*/
 :root {
   /* Core palette — Automotive Premium (azul-petróleo + âmbar dourado) */
   --tm-primary: #0B2447;
@@ -67,6 +81,9 @@
 }
 
 /* ── Reset & Base ── */
+/* * seleciona todos os elementos. box-sizing: border-box faz a largura incluir a borda e o espaçamento interno,
+   o que deixa as medidas mais previsíveis. overflow-x: hidden evita a rolagem horizontal da página.
+*/
 *, *::before, *::after { box-sizing: border-box; }
 html, body { overflow-x: hidden; }
 body {
@@ -88,6 +105,7 @@ h1, h2, h3, h4, h5, h6 {
 h1 { font-weight: 800; }
 
 /* ── Utility Classes ── */
+/* Classes utilitárias no estilo do Bootstrap. !important faz a regra vencer as outras, mesmo as mais específicas. */
 .bg-tm-primary { background: var(--tm-primary) !important; }
 .bg-tm-accent { background: var(--tm-accent) !important; }
 .bg-tm-info { background: var(--tm-info) !important; }
@@ -105,6 +123,7 @@ h1 { font-weight: 800; }
   padding: 0.65rem 1.4rem;
   transition: var(--transition-base);
 }
+/* Ao passar o mouse: a cor clareia e o botão sobe 1px (translateY) com sombra; transition deixa a mudança suave. */
 .btn-tm-primary:hover {
   background: var(--tm-primary-light);
   border-color: var(--tm-primary-light);
@@ -179,9 +198,11 @@ h1 { font-weight: 800; }
 /* ── Entrada escalonada — o atraso de cada item vem da var --d ──
    Aplicar no elemento PAI de quem tem :hover — animation com fill-mode
    sobrescreve o transform do :hover e mataria o efeito. */
+/* animation usa a animação animUp (definida no @keyframes abaixo) com duração de .55s, começando após var(--d). */
 .anim-up {
   animation: animUp .55s cubic-bezier(.4,0,.2,1) var(--d, 0s) both;
 }
+/* @keyframes descreve uma animação: o estado inicial (from) e o final (to); o navegador calcula o meio. */
 @keyframes animUp {
   from { opacity: 0; transform: translateY(18px); }
   to   { opacity: 1; transform: none; }
@@ -340,6 +361,7 @@ h1 { font-weight: 800; }
 
 /* ── Calendário do agendamento: dias bloqueados pela oficina em vermelho ── */
 .cal-cabecalho { display: flex; align-items: center; justify-content: space-between; margin-bottom: .5rem; }
+/* display: grid organiza os filhos em grade; repeat(7, 1fr) cria 7 colunas de mesma largura (os dias da semana). */
 .cal-grade { display: grid; grid-template-columns: repeat(7, 1fr); gap: .3rem; }
 .cal-semana { text-align: center; font-size: .72rem; font-weight: 600; color: var(--tm-gray-500); }
 .cal-dia {
@@ -558,6 +580,7 @@ h1 { font-weight: 800; }
   color: var(--tm-gray-400);
   font-size: .9rem;
 }
+/* O ::after desenha o círculo girando abaixo do texto "Carregando..." sem precisar de HTML extra. */
 .loading::after {
   content: '';
   display: block;
@@ -571,6 +594,7 @@ h1 { font-weight: 800; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ── Toast ── */
+/* position: fixed prende o elemento na tela (não rola com a página); z-index alto o coloca por cima de tudo. */
 .toast-container { position: fixed; top: 1rem; right: 1rem; z-index: 9999; }
 
 /* ── Form enhancements ── */
@@ -725,6 +749,9 @@ h1 { font-weight: 800; }
 }
 .placa-badge.placa-badge-sm { padding: 0 .4rem; border-width: 1.5px; font-size: .72rem; letter-spacing: .5px; vertical-align: 1px; }
 
+/* @media aplica as regras só quando a condição vale: aqui, telas com até 991px de largura (tablet e celular).
+   É assim que o layout se adapta a cada tamanho de tela (design responsivo).
+*/
 @media (max-width: 991px) {
   /* Colunas lado a lado com rolagem horizontal, como nos quadros kanban de celular */
   .kanban {
@@ -900,6 +927,7 @@ h1 { font-weight: 800; }
   .os-caixas, .os-assinaturas { grid-template-columns: 1fr; }
 }
 
+/* @media print vale só na impressão: esconde o menu e as mensagens e ajusta a OS para caber em folha A4. */
 @media print {
   @page { size: A4; margin: 10mm; }
   body { background: #fff; }

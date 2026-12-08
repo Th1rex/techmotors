@@ -1,19 +1,31 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * JSON de configuração do TypeScript (o tsconfig.json aceita comentários, ao contrário de um JSON comum).
+ * Diz ao compilador tsc como transformar os arquivos .ts de src/ em JavaScript na pasta dist/.
+ */
+
 // Compilador TypeScript do back-end: npm run build gera dist/, executado pelo Node em produção.
 {
   "compilerOptions": {
+    // target: versão do JavaScript gerado. module commonjs: usa require/module.exports, o formato que o Node entende direto.
     "target": "ES2020",
     "module": "commonjs",
     "lib": ["ES2020"],
+    // outDir: onde sai o JavaScript compilado. rootDir: onde está o código-fonte.
     "outDir": "./dist",
     "rootDir": "./src",
     // Modo estrito: checagem de tipos rigorosa, inclusive null e undefined.
     "strict": true,
+    // esModuleInterop: permite escrever "import express from 'express'" com bibliotecas mais antigas.
+    // skipLibCheck: não confere os tipos das bibliotecas de terceiros (a compilação fica mais rápida).
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
+    // declaration: gera também arquivos .d.ts (só com os tipos) ao lado do JavaScript.
     "declaration": true
   },
+  // include: compila tudo que está em src/. exclude: ignora as dependências e o próprio resultado do build.
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
 }

@@ -1,3 +1,21 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * Telas do perfil administrador. Cada função render... desenha uma tela; as outras (aprovarOficina,
+ * alterarStatusUsuario...) são chamadas pelos botões dessas telas.
+ * Como as telas são desenhadas (o mesmo padrão em todas as funções render...):
+ * 1. render...(el) recebe o elemento #app-content (a área central da página);
+ * 2. mostra "Carregando..." e busca os dados com await api('/rota') (função de api.js);
+ * 3. monta o HTML com template strings (texto entre crases, com ${valor} dentro). lista.map(...) transforma
+ *    cada item em um trecho de HTML e .join('') junta todos num texto só;
+ * 4. el.innerHTML = html troca o conteúdo da tela;
+ * 5. addEventListener liga os formulários e botões às funções que reagem ao clique ou ao envio.
+ * Todo texto que veio do banco passa por escapeHtml() antes de entrar no HTML (proteção contra XSS).
+ */
+
 /**
  * Telas do perfil Administrador: dashboard (com CSV), oficinas aguardando aprovação e detalhes da
  * oficina, gestão de usuários e detalhe do usuário, ranking, moderação de avaliações e notificações.
@@ -15,9 +33,11 @@
  */
 async function renderAdminDashboard(el) {
   el.innerHTML = '<div class="loading">Carregando...</div>';
+  // Busca os dados do painel no back-end (GET /api/admin/dashboard). O await espera a resposta.
   const data = await api('/admin/dashboard');
 
   const mesesNome = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+  // reverse inverte a lista (mês mais antigo primeiro) e map gera uma linha de HTML para cada mês.
   const porMesHtml = data.por_mes.reverse().map(m => {
     const [ano, mes] = m.mes.split('-');
     return `<div class="d-flex justify-content-between align-items-center py-2 border-bottom" style="border-color:var(--tm-gray-100)!important">
@@ -78,6 +98,8 @@ async function renderAdminDashboard(el) {
       </div>
     </div>`;
 
+  // Só depois do innerHTML o botão existe na página e pode receber o evento de clique.
+  // O botão fica desativado durante o download (disabled) e volta no finally, dando certo ou errado.
   document.getElementById('btn-exportar-metricas-admin').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
@@ -140,6 +162,8 @@ async function renderAdminPendentes(el) {
  * @returns {Promise<void>}
  */
 async function aprovarOficina(id) {
+  // confirm abre a caixa "OK/Cancelar" do navegador. Se aprovar der certo, mostra a mensagem (showToast)
+  // e redesenha a lista; se der erro, o catch mostra a mensagem que veio do back-end (err.error).
   if (!confirm('Aprovar esta oficina?')) return;
   try {
     await api(`/admin/aprovar/${id}`, { method: 'POST' });
@@ -242,6 +266,7 @@ async function renderAdminUsuarios(el, params) {
   const tipoFiltro = (params && params.get('tipo')) || '';
   const busca = (params && params.get('busca')) || '';
   const statusFiltro = (params && params.get('status')) || '';
+  // encodeURIComponent protege o texto da busca para ir na URL (espaços, acentos, & ...).
   const url = `/admin/usuarios?tipo=${tipoFiltro}&busca=${encodeURIComponent(busca)}&status=${statusFiltro}`;
   const data = await api(url);
 
@@ -285,6 +310,8 @@ async function renderAdminUsuarios(el, params) {
       <div class="small text-muted mt-2">${data.usuarios.length} usuário(s) · Clique na linha para ver detalhes</div>
     </div>`;
 
+  // e.preventDefault() impede o envio padrão do formulário (que recarregaria a página).
+  // Em vez disso, a busca vai para a URL e o roteador redesenha a tela com o filtro.
   document.getElementById('form-busca-usuarios').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = document.getElementById('busca-usuario-q').value;

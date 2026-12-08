@@ -1,3 +1,17 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de rotas: recebe a requisição HTTP, chama uma função do service e devolve a resposta.
+ * Aqui não há regra de negócio nem SQL (isso fica em services/).
+ * - Router() cria um conjunto de rotas que o server.ts liga a um prefixo (ex.: /api/cliente).
+ * - router.get, post, put e delete seguem os verbos HTTP: GET busca, POST cria, PUT altera, DELETE remove.
+ * - Dentro da rota: req.params são partes da URL (/agendamento/:id), req.query vem depois do ? na URL
+ *   (?data=2026-12-10), req.body são os dados JSON enviados e req.user é o usuário do token.
+ * - res.json(...) responde em JSON (status 200 por padrão); res.status(201) indica "registro criado".
+ * - "import * as xService" junta todas as funções exportadas do service num objeto (ex.: clienteService.listarVeiculos).
+ */
+
 /**
  * Rotas de /api/oficina: status da aprovação, perfil, agenda, quadro de atendimento, registro do
  * atendimento (texto, fotos e itens), ordem de serviço, disponibilidade, bloqueios, serviços,
@@ -20,6 +34,8 @@ import * as agendamentoService from '../services/agendamento.service';
 import * as oficinaService from '../services/oficina.service';
 
 const router = Router();
+// router.use registra middlewares para TODAS as rotas deste arquivo: primeiro confere o token (autenticar),
+// depois o perfil do usuário (exigirTipo).
 router.use(autenticar, exigirTipo('oficina'));
 
 /**
@@ -64,6 +80,8 @@ router.get(
  */
 router.use(
   capturarErros((req: AuthRequest, _res: Response, next: NextFunction) => {
+    // Barreira: a rota registrada ANTES deste router.use (GET /status) não passa por aqui; todas as de baixo passam.
+    // Se a oficina não estiver aprovada, exigirOficinaAprovada lança AppError 403 e o next() não chega a ser chamado.
     oficinaService.exigirOficinaAprovada(req.user!.id);
     next();
   })
@@ -341,6 +359,8 @@ router.get(
     res
       .status(200)
       .setHeader('Content-Type', 'text/csv; charset=utf-8')
+      // Content-Disposition "attachment" faz o navegador baixar o arquivo em vez de exibi-lo. O caractere invisível no início
+      // do texto (BOM) avisa ao Excel que o arquivo está em UTF-8, para os acentos aparecerem certos.
       .setHeader('Content-Disposition', 'attachment; filename="techmotors-metricas-oficina.csv"')
       .send(`\uFEFF${csv}`);
   })
@@ -464,6 +484,9 @@ router.post(
     // Valida antes de receber o arquivo: um upload recusado nunca chega ao disco.
     agendamentoService.validarNovaFoto(req.user!.id, agendamentoId);
 
+    // single('foto') recebe um único arquivo, enviado no campo "foto" do formulário. O Multer é chamado aqui dentro
+    // (e não como middleware da rota) para a validação acima rodar antes de o arquivo ser gravado.
+    // A função (err) => {...} roda quando o upload termina, com err preenchido se algo deu errado.
     uploadFotoAtendimento.single('foto')(req, res, (err) => {
       try {
         if (err) {
@@ -570,4 +593,5 @@ router.get(
   })
 );
 
+// O server.ts importa este router e o liga ao prefixo da URL.
 export default router;

@@ -1,3 +1,15 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de service: aqui ficam as regras de negócio e o SQL. As funções recebem dados simples (ids e
+ * objetos), nunca req ou res; por isso servem tanto para as rotas quanto para os testes automatizados.
+ * Quando uma regra é violada, a função lança um AppError e para ali mesmo.
+ * Este arquivo reúne o que a oficina configura e consulta: aprovação, perfil, expediente, bloqueios,
+ * serviços, métricas e notificações (usado por routes/oficina.ts). A agenda, o quadro de atendimento e a
+ * ordem de serviço ficam no agendamento.service.ts.
+ */
+
 import db from '../config/database';
 import { AppError } from '../errors/AppError';
 import { gerarCsv, CsvValue } from '../utils/csv';
@@ -81,6 +93,8 @@ export function exigirOficinaAprovada(oficinaId: number): void {
     .prepare('SELECT status_aprovacao, motivo_rejeicao FROM oficinas WHERE usuario_id=?')
     .get(oficinaId) as { status_aprovacao: string; motivo_rejeicao: string | null } | undefined;
 
+  // O 3º argumento do AppError (extras) vai junto no JSON: a tela de aguardo usa status_aprovacao e motivo_rejeicao.
+  // ?. (encadeamento opcional) evita erro quando oficina é undefined.
   if (!oficina || oficina.status_aprovacao !== 'aprovada') {
     throw new AppError(403, 'Sua oficina precisa ser aprovada pelo administrador para acessar este recurso.', {
       status_aprovacao: oficina?.status_aprovacao || 'pendente',
@@ -147,6 +161,8 @@ export function listarDisponibilidade(oficinaId: number) {
  */
 export function salvarDisponibilidade(oficinaId: number, dias: DiaDisponibilidade[]): void {
   const transaction = db.transaction(() => {
+    // Estratégia "apaga e regrava": em vez de comparar dia a dia o que mudou, apaga a grade antiga e grava a
+    // nova inteira, dentro da transação (se algo falhar, a grade antiga volta).
     db.prepare('DELETE FROM disponibilidade WHERE oficina_id=?').run(oficinaId);
     for (const d of dias) {
       if (d.ativo && d.hora_inicio && d.hora_fim) {
@@ -179,8 +195,11 @@ export function listarBloqueios(oficinaId: number) {
  */
 function lerDataHora(valor: unknown): number | null {
   if (typeof valor !== 'string') return null;
+  // Os parênteses da regex capturam ano, mês, dia, hora, minuto e segundo (opcional); exec devolve esses pedaços ou null.
   const partes = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(valor);
   if (!partes) return null;
+  // slice(1) pula o texto inteiro (posição 0) e map converte cada pedaço em número.
+  // No Date, o mês começa em 0 (janeiro = 0); por isso mes - 1.
   const [ano, mes, dia, hora, minuto, segundo] = partes.slice(1).map((p) => Number(p || 0));
   const instante = new Date(Date.UTC(ano, mes - 1, dia, hora, minuto, segundo));
   // O construtor Date faz rollover automático em datas impossíveis (ex.: 31/02 vira 03/03); confere se os componentes permaneceram idênticos.
@@ -270,6 +289,7 @@ export function listarServicos(oficinaId: number) {
  * @returns Mensagem de erro de validação ou `null` quando todos os campos são válidos.
  */
 function validarServicoOficina(servico: DadosServicoOficina): string | null {
+  // Cada if devolve a primeira mensagem de erro encontrada; se nenhum falhar, a função devolve null (tudo válido).
   if (typeof servico.nome !== 'string' || !servico.nome.trim()) return 'Nome do serviço é obrigatório.';
   if (servico.nome.trim().length > 100) return 'O nome deve ter no máximo 100 caracteres.';
   if (typeof servico.categoria !== 'string' || !servico.categoria.trim()) return 'Categoria é obrigatória.';
@@ -393,6 +413,8 @@ export function removerServico(oficinaId: number, ofertaId: number): void {
 export function gerarCsvMetricas(oficinaId: number): string {
   const totals = db
     .prepare(
+      // SUM(CASE WHEN ... THEN 1 ELSE 0 END) conta só as linhas que atendem à condição: uma única consulta traz
+      // todas as contagens. COALESCE(x, 0) troca NULL por 0. substr(data_hora,1,7) pega "AAAA-MM" para comparar com o mês atual.
       `SELECT COUNT(*) AS total_agendamentos,
            SUM(CASE WHEN status='solicitado' THEN 1 ELSE 0 END) AS solicitados,
            SUM(CASE WHEN status='confirmado' THEN 1 ELSE 0 END) AS confirmados,
@@ -409,6 +431,8 @@ export function gerarCsvMetricas(oficinaId: number): string {
   const workshop = db
     .prepare('SELECT nota_media, total_avaliacoes FROM oficinas WHERE usuario_id=?')
     .get(oficinaId) as { nota_media: number; total_avaliacoes: number };
+  // CsvValue[][]: lista de linhas, e cada linha é uma lista de células. Toda linha tem 7 colunas para casar
+  // com o cabeçalho; '' deixa a célula vazia.
   const rows: CsvValue[][] = [
     ['Indicador', 'Valor', '', '', '', '', ''],
     ['Agendamentos totais', totals.total_agendamentos, '', '', '', '', ''],
@@ -483,6 +507,7 @@ export function gerarCsvMetricas(oficinaId: number): string {
  */
 export function calcularMetricas(oficinaId: number) {
   const porStatus = db
+    // GROUP BY status: uma linha por status, com a quantidade de agendamentos em cada um.
     .prepare('SELECT status, COUNT(*) as c FROM agendamentos WHERE oficina_id=? GROUP BY status')
     .all(oficinaId) as any[];
   const receita = (
@@ -525,6 +550,7 @@ export function calcularMetricas(oficinaId: number) {
       .get(oficinaId) as any
   ).c;
 
+  // Transforma a lista [{ status: "concluido", c: 5 }, ...] no objeto { concluido: 5, ... }, mais fácil de usar na tela.
   const statusMap: any = {};
   for (const r of porStatus) statusMap[r.status] = r.c;
 

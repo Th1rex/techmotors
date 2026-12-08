@@ -1,3 +1,14 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: JavaScript (.js) que roda no NAVEGADOR do usuário (não no servidor).
+ * O index.html carrega este arquivo com uma tag <script>. Não há import/export aqui: toda função declarada
+ * fica "global", disponível para os outros arquivos .js e para os onclick="..." escritos no HTML.
+ * Por isso a ordem dos <script> no index.html importa.
+ * É o último arquivo carregado, porque usa funções de todos os outros. Ele é o "roteador" da SPA
+ * (Single Page Application, aplicação de página única): a página nunca é recarregada; só o conteúdo
+ * de #app-content é trocado conforme o trecho da URL depois do # (o "hash").
+ */
+
 /**
  * Roteador da SPA (aplicação de página única) e menus por perfil.
  *
@@ -7,6 +18,7 @@
  * da tela. renderNavbar monta o menu conforme o perfil (cliente, oficina ou administrador).
  */
 // TechMotors SPA Router
+// Variáveis globais com let podem mudar de valor: a página atual e a situação de aprovação da oficina logada.
 let currentPage = '';
 let oficinaStatusAprovacao = null;
 
@@ -19,6 +31,8 @@ let oficinaStatusAprovacao = null;
  * @returns {void}
  */
 function navegarPara(page, params = {}) {
+  // URLSearchParams transforma { id: 5 } em "id=5". Trocar window.location.hash muda a URL sem recarregar
+  // a página e dispara o evento "hashchange", que chama o handleRoute.
   const hash = page + (Object.keys(params).length ? '?' + new URLSearchParams(params).toString() : '');
   window.location.hash = hash;
 }
@@ -30,6 +44,7 @@ function navegarPara(page, params = {}) {
  */
 function getHashParams() {
   const hash = window.location.hash.slice(1);
+  // slice(1) tirou o # do início; split separa "cliente-oficina?id=5" em "cliente-oficina" e "id=5".
   const [page, queryStr] = hash.split('?');
   const params = new URLSearchParams(queryStr || '');
   return { page: page || '', params };
@@ -99,6 +114,7 @@ function renderNavbar() {
 `;
   }
 
+  // Monta o menu com os links do perfil (à esquerda) e a área de login ou do usuário (à direita).
   nav.innerHTML = `
     <ul class="navbar-nav me-auto">${links}</ul>
     <ul class="navbar-nav ms-auto">${authArea}</ul>`;
@@ -185,6 +201,8 @@ async function handleRoute() {
   renderNavbar();
 
   try {
+    // switch compara o nome da página com cada case e chama a função render... da tela (definidas nos
+    // arquivos pages-*.js). break encerra o switch; default é usado quando nenhum case combina.
     switch (page) {
       case '': case 'home': renderLanding(content); break;
       case 'login': renderLogin(content); break;
@@ -331,6 +349,8 @@ async function checkNotifBadgeAdmin() {
 }
 
 // Init
+// Início da aplicação: handleRoute roda toda vez que o hash da URL muda (clique em link, botão voltar).
+// DOMContentLoaded dispara quando o HTML terminou de carregar: aí o menu e a primeira tela são desenhados.
 window.addEventListener('hashchange', handleRoute);
 window.addEventListener('DOMContentLoaded', () => {
   renderNavbar();

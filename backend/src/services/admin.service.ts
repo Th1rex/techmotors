@@ -1,3 +1,14 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de service: aqui ficam as regras de negócio e o SQL. As funções recebem dados simples (ids e
+ * objetos), nunca req ou res; por isso servem tanto para as rotas quanto para os testes automatizados.
+ * Quando uma regra é violada, a função lança um AppError e para ali mesmo.
+ * Este arquivo reúne as funções do painel do administrador: indicadores e CSV, aprovação de oficinas,
+ * gestão de usuários, ranking, moderação de avaliações e notificações (usado por routes/admin.ts).
+ */
+
 import db from '../config/database';
 import { AppError } from '../errors/AppError';
 import { gerarCsv, CsvValue } from '../utils/csv';
@@ -32,6 +43,7 @@ export interface FiltrosUsuarios {
 export function gerarCsvMetricas(): string {
   const totals = db
     .prepare(
+      // Um SELECT com várias subconsultas (cada uma entre parênteses) devolve todos os totais numa única linha.
       `SELECT
            (SELECT COUNT(*) FROM usuarios WHERE tipo='cliente') AS total_clientes,
            (SELECT COUNT(*) FROM oficinas WHERE status_aprovacao='aprovada') AS total_oficinas,
@@ -42,6 +54,8 @@ export function gerarCsvMetricas(): string {
            (SELECT COALESCE(SUM(valor_estimado),0) FROM agendamentos WHERE status='concluido') AS receita_total`
     )
     .get() as Record<string, number>;
+  // Operador ternário (condição ? valor1 : valor2): evita dividir por zero quando ainda não há agendamentos.
+  // Math.round arredonda a porcentagem.
   const taxaConclusao =
     totals.total_agendamentos > 0 ? Math.round((totals.concluidos / totals.total_agendamentos) * 100) : 0;
   const rows: CsvValue[][] = [
@@ -72,6 +86,8 @@ export function gerarCsvMetricas(): string {
     rows.push([month.mes, month.total, month.concluidos, month.receita, '', '', '', '']);
   }
 
+  // LEFT JOIN mantém também as oficinas sem nenhum agendamento (com JOIN comum elas sumiriam da lista);
+  // COUNT(DISTINCT a.id) conta os agendamentos de cada oficina.
   const workshops = db
     .prepare(
       `SELECT o.nome_fantasia, o.cidade, o.uf, o.nota_media, o.total_avaliacoes,
@@ -167,6 +183,7 @@ export function gerarCsvMetricas(): string {
  * @throws {Error} Caso ocorra falha ao executar as consultas de agregação no banco de dados.
  */
 export function carregarDashboard() {
+  // Cada linha faz uma consulta de contagem; (... as any).c pega o campo c da linha devolvida.
   const total_clientes = (db.prepare("SELECT COUNT(*) as c FROM usuarios WHERE tipo='cliente'").get() as any).c;
   const total_oficinas = (
     db.prepare("SELECT COUNT(*) as c FROM oficinas WHERE status_aprovacao='aprovada'").get() as any
@@ -313,6 +330,12 @@ export function rejeitarOficina(oficinaId: number, motivo?: string): void {
 // ─── USUÁRIOS ───────────────────────────────────────
 
 /**
+ * Colunas de `usuarios` que o painel do administrador pode receber. Lista explícita em vez de `SELECT *`
+ * para que o hash da senha nunca saia na resposta da API.
+ */
+const COLUNAS_USUARIO_ADMIN = 'id, nome, email, telefone, tipo, status, foto_url, criado_em, atualizado_em';
+
+/**
  * Lista todos os usuários da plataforma que não são administradores (`cliente` e `oficina`),
  * permitindo filtragem combinada por tipo de perfil, status da conta e busca textual parcial por nome ou e-mail.
  *
@@ -322,7 +345,9 @@ export function rejeitarOficina(oficinaId: number, motivo?: string): void {
  */
 export function listarUsuarios(filtros: FiltrosUsuarios) {
   const { tipo, busca, status } = filtros;
-  let sql = "SELECT * FROM usuarios WHERE tipo<>'admin'";
+  // Consulta montada aos poucos: cada filtro preenchido acrescenta um trecho ao SQL e o valor dele em params.
+  // LIKE com % procura o texto em qualquer parte do nome ou do e-mail.
+  let sql = `SELECT ${COLUNAS_USUARIO_ADMIN} FROM usuarios WHERE tipo<>'admin'`;
   const params: any[] = [];
   if (tipo) {
     sql += ' AND tipo=?';
@@ -350,9 +375,11 @@ export function listarUsuarios(filtros: FiltrosUsuarios) {
  * @throws {AppError} 404 caso o usuário não exista no banco de dados.
  */
 export function buscarUsuario(usuarioId: number) {
-  const user = db.prepare('SELECT * FROM usuarios WHERE id=?').get(usuarioId) as any;
+  const user = db.prepare(`SELECT ${COLUNAS_USUARIO_ADMIN} FROM usuarios WHERE id=?`).get(usuarioId) as any;
   if (!user) throw new AppError(404, 'Usuário não encontrado');
 
+  // extra muda conforme o perfil: cliente recebe CPF, veículos, agendamentos e avaliações feitas;
+  // oficina recebe dados da empresa, serviços, agendamentos e avaliações recebidas.
   const extra: any = {};
   if (user.tipo === 'cliente') {
     extra.cpf = (db.prepare('SELECT cpf FROM clientes WHERE usuario_id=?').get(usuarioId) as any)?.cpf;
@@ -407,6 +434,7 @@ export function buscarUsuario(usuarioId: number) {
  * @throws {AppError} 400 para status inválido; 404 se usuário não existir; 403 se o alvo for um administrador.
  */
 export function alterarStatusUsuario(adminId: number, usuarioId: number, status: string): void {
+  // Ordem das checagens: status válido, usuário existe, não é a própria conta, não é outro admin. Só então grava.
   if (!['ativo', 'inativo', 'bloqueado'].includes(status)) throw new AppError(400, 'Status inválido');
 
   const usuario = db.prepare('SELECT tipo FROM usuarios WHERE id=?').get(usuarioId) as { tipo: string } | undefined;
@@ -438,6 +466,7 @@ export function carregarRanking() {
     )
     .all();
 
+  // Segunda lista do ranking: a mesma base de oficinas, agora ordenada pelo número de agendamentos.
   const por_volume = db
     .prepare(
       `SELECT o.usuario_id, o.nome_fantasia, COUNT(a.id) as total_agendamentos,
@@ -496,6 +525,8 @@ function recalcularNotaDaAvaliacao(avaliacaoId: number): void {
  * @throws {Error} Caso ocorra falha na atualização do registro ou no recálculo da média da oficina.
  */
 export function ocultarAvaliacao(avaliacaoId: number): void {
+  // A avaliação não é apagada, só escondida (ocultada = 1): o administrador pode restaurá-la depois.
+  // A nota da oficina é recalculada sem ela.
   db.prepare('UPDATE avaliacoes SET ocultada=1 WHERE id=?').run(avaliacaoId);
   recalcularNotaDaAvaliacao(avaliacaoId);
 }

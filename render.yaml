@@ -1,3 +1,8 @@
+# O QUE É ESTE ARQUIVO
+# Arquivo YAML (.yaml) de configuração da hospedagem no Render: diz como instalar, compilar e iniciar o
+# sistema na nuvem. Não é lido pelo app; só pelo Render. Cada linha é "chave: valor", a indentação mostra
+# o que está dentro de quê, e o traço (-) inicia um item de lista.
+
 # Render Blueprint — TechMotors
 # Docs: https://render.com/docs/blueprint-spec
 #
@@ -10,6 +15,7 @@
 # Para a apresentação, abra o site alguns minutos antes.
 
 services:
+  # type: web é um serviço que atende requisições HTTP (o servidor Express); runtime: node indica o Node.js.
   - type: web
     name: techmotors
     runtime: node
@@ -29,6 +35,8 @@ services:
     #   mountPath: /var/data
     #   sizeGB: 1
 
+    # envVars: variáveis de ambiente do servidor (as mesmas do .env local, lidas com process.env).
+    # sync: false quer dizer que o valor não fica neste arquivo: é preenchido no painel do Render.
     envVars:
       - key: NODE_VERSION
         value: 22.22.0

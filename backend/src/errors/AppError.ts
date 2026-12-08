@@ -1,9 +1,22 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Define uma classe, que é um molde para criar objetos. "AppError extends Error" quer dizer que o AppError
+ * é um erro comum do JavaScript com informações a mais: o status HTTP e campos extras.
+ * Uso típico no service: throw new AppError(404, 'Agendamento não encontrado').
+ * O throw interrompe a função na hora e o erro "sobe" até o tratarErros, que monta a resposta HTTP.
+ * Códigos usados no projeto: 400 dado inválido, 401 não logado, 403 sem permissão, 404 não existe,
+ * 409 conflito ou duplicado, 422 regra da agenda violada, 500 falha inesperada.
+ */
+
 /**
  * Representa um erro padronizado de regra de negócio ou de validação no TechMotors.
  * Lançado pela camada de serviços e interceptado pelo middleware `tratarErros`
  * para devolver a resposta HTTP correspondente ao cliente.
  */
 export class AppError extends Error {
+  // readonly: o valor é definido no construtor e não pode mudar depois.
   readonly status: number;
   // Campos adicionais devolvidos no JSON junto com "error" (ex.: lista de erros do cadastro).
   readonly extras?: Record<string, unknown>;
@@ -18,6 +31,8 @@ export class AppError extends Error {
    * @param extras Metadados adicionais opcionais a serem mesclados no corpo JSON da resposta.
    */
   constructor(status: number, mensagem: string, extras?: Record<string, unknown>) {
+    // O constructor roda a cada "new AppError(...)". super(mensagem) chama o construtor da classe-mãe (Error),
+    // que guarda a mensagem; depois o AppError guarda o próprio status e os extras.
     super(mensagem);
     this.name = 'AppError';
     this.status = status;
@@ -33,6 +48,7 @@ export class AppError extends Error {
    * @returns Instância de `AppError` configurada com status 500 e a causa anexada.
    */
   static interno(mensagem: string, causa: unknown): AppError {
+    // static: a função pertence à classe, e não a um objeto criado por ela; chama-se AppError.interno(...).
     const erro = new AppError(500, mensagem);
     erro.causa = causa;
     return erro;
@@ -47,6 +63,7 @@ export class AppError extends Error {
  * @returns `true` quando o erro for uma instância de `Error` de unicidade do SQLite.
  */
 export function ehErroDeUnicidade(err: unknown): err is Error {
+  // O tipo de retorno "err is Error" avisa ao TypeScript: se a resposta for true, err pode ser usado como Error.
   return err instanceof Error && err.message.includes('UNIQUE constraint failed');
 }
 
@@ -74,6 +91,8 @@ export function ehErroDeChaveEstrangeira(err: unknown): err is Error {
  */
 export function comMensagemDeFalha<T>(mensagem: string, operacao: () => T): T {
   try {
+    // <T> é um tipo genérico: a função devolve o mesmo tipo de valor que a operação devolveria.
+    // try/catch: tenta executar a operação; se ela lançar erro, o catch recebe esse erro.
     return operacao();
   } catch (err) {
     if (err instanceof AppError || ehErroDeUnicidade(err)) throw err;

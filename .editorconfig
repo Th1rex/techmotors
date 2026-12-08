@@ -1,12 +1,22 @@
+# O QUE É ESTE ARQUIVO
+# .editorconfig: configuração lida pelos editores de código (VS Code, IntelliJ...), não pelo app.
+# Garante que todos que editam o projeto usem o mesmo padrão de texto, seja qual for o editor.
+# [*] vale para todos os arquivos; [*.md] sobrescreve as regras só para os arquivos Markdown.
+
 root = true
 
 [*]
+# Indentação com 2 espaços (sem tabulação).
 indent_style = space
 indent_size = 2
+# Quebra de linha no padrão Unix (LF), a mesma gravada no repositório.
 end_of_line = lf
+# Texto gravado em UTF-8, para os acentos não virarem caracteres estranhos.
 charset = utf-8
+# Apaga espaços sobrando no fim das linhas e deixa uma linha em branco no final do arquivo.
 trim_trailing_whitespace = true
 insert_final_newline = true
 
+# No Markdown, dois espaços no fim da linha forçam uma quebra de linha; por isso não são apagados.
 [*.md]
 trim_trailing_whitespace = false

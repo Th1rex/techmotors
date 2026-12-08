@@ -1,7 +1,22 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Pasta utils/: funções utilitárias "puras". Elas só recebem valores e devolvem um resultado, sem acessar
+ * o banco nem a requisição HTTP. Por isso podem ser usadas por vários services e testadas sozinhas
+ * (cada uma tem um arquivo .test.ts ao lado).
+ * Funções de data usadas na agenda, nas métricas e nas notificações. As datas circulam como texto
+ * no formato AAAA-MM-DD (ex.: 2026-12-08), que é o formato gravado no banco e que pode ser comparado
+ * e ordenado como texto comum.
+ */
+
 // Datas de calendário no fuso de Brasília. O servidor pode rodar em UTC (como no Render):
 // sem isso, depois das 21h o "hoje" já seria o dia seguinte e a semana da agenda viraria antes.
 export const FUSO_HORARIO = 'America/Sao_Paulo';
 
+// Intl.DateTimeFormat é o formatador de datas embutido no JavaScript. O idioma 'en-CA' (inglês do Canadá)
+// foi escolhido porque escreve a data como AAAA-MM-DD; o timeZone converte o horário para o de Brasília.
+// É criado uma vez só, fora das funções, e reaproveitado em toda chamada.
 const formatoData = new Intl.DateTimeFormat('en-CA', {
   timeZone: FUSO_HORARIO,
   year: 'numeric',
@@ -17,6 +32,8 @@ const formatoData = new Intl.DateTimeFormat('en-CA', {
  * @returns Data formatada como `AAAA-MM-DD` no fuso de Brasília.
  */
 export function hoje(agora: Date = new Date()): string {
+  // formatToParts devolve a data em pedaços ({ type: 'year', value: '2026' }, ...).
+  // A função valor() procura o pedaço de cada tipo; o ?. evita erro caso ele não seja encontrado.
   const partes = formatoData.formatToParts(agora);
   const valor = (tipo: string) => partes.find((parte) => parte.type === tipo)?.value;
   return `${valor('year')}-${valor('month')}-${valor('day')}`;
@@ -30,6 +47,7 @@ export function hoje(agora: Date = new Date()): string {
  * @returns String representando o mês atual no formato `AAAA-MM`.
  */
 export function mesAtual(agora: Date = new Date()): string {
+  // substring(0, 7) pega os 7 primeiros caracteres: de "2026-12-08" fica "2026-12".
   return hoje(agora).substring(0, 7);
 }
 
@@ -42,6 +60,9 @@ export function mesAtual(agora: Date = new Date()): string {
  * @returns Nova data calculada no formato `AAAA-MM-DD`.
  */
 export function somarDias(data: string, dias: number): string {
+  // Monta a data ao meio-dia em UTC (o Z no fim). Mesmo se o fuso deslocar algumas horas, o dia não muda.
+  // setUTCDate soma os dias (e o JavaScript acerta a virada de mês e ano sozinho); toISOString().split('T')[0]
+  // devolve só a parte AAAA-MM-DD.
   const d = new Date(`${data}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + dias);
   return d.toISOString().split('T')[0];
@@ -57,8 +78,11 @@ export function somarDias(data: string, dias: number): string {
  * @returns Data formatada em `dd/mm/aaaa` (com ` às HH:mm` quando houver hora) ou o texto original se não for uma data.
  */
 export function formatarDataBR(data: string, hora?: string): string {
+  // Expressão regular (regex): um molde de texto. Cada (...) captura um pedaço: ano com 4 dígitos, mês e dia
+  // com 2, e a hora opcional (o ? depois do grupo indica que ela pode faltar). exec devolve os pedaços ou null.
   const partes = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?/.exec(data || '');
   if (!partes) return data;
+  // A vírgula inicial pula o item 0 (o texto inteiro encontrado) e guarda só os pedaços capturados.
   const [, ano, mes, dia, horaDaData] = partes;
   const horaFinal = (hora || horaDaData || '').substring(0, 5);
   return `${dia}/${mes}/${ano}${horaFinal ? ` às ${horaFinal}` : ''}`;

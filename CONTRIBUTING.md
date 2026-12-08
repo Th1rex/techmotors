@@ -144,18 +144,42 @@ npm run build   # compila e verifica tipos
 ## Estrutura de pastas
 
 ```
-backend/src/
-├── server.ts              # Entry point, middlewares globais
-├── config/
-│   └── database.ts        # Conexão SQLite, schema, seed
-├── middleware/
-│   └── auth.ts            # JWT, autenticação, autorização
-└── routes/
-    ├── auth.ts            # Cadastro, login, perfil, reset senha
-    ├── cliente.ts         # Rotas exclusivas do cliente
-    ├── oficina.ts         # Rotas exclusivas da oficina
-    └── admin.ts           # Painel administrativo
+backend/
+├── src/
+│   ├── server.ts                  # Entrada da API: middlewares, rotas e tratarErros
+│   ├── config/
+│   │   └── database.ts            # Conexão SQLite (node:sqlite), schema, seed e migrações
+│   ├── errors/
+│   │   └── AppError.ts            # Erro de regra de negócio com status HTTP
+│   ├── middleware/
+│   │   ├── auth.ts                # JWT (gerarToken, autenticar) e exigirTipo
+│   │   └── tratarErros.ts         # Tratador central de erros + capturarErros
+│   ├── routes/                    # Só HTTP: recebem, chamam o service e respondem (sem SQL)
+│   │   ├── auth.ts                # /api/auth
+│   │   ├── cliente.ts             # /api/cliente
+│   │   ├── oficina.ts             # /api/oficina (exige oficina aprovada, exceto /status)
+│   │   └── admin.ts               # /api/admin
+│   ├── services/                  # Regras de negócio e SQL
+│   │   ├── auth.service.ts        # Login, cadastro, perfil, foto, recuperação de senha
+│   │   ├── cliente.service.ts     # Busca, veículos, avaliações, favoritos
+│   │   ├── oficina.service.ts     # Aprovação, serviços, disponibilidade, bloqueios
+│   │   ├── agendamento.service.ts # Horários, agendamento, fluxo de atendimento e OS
+│   │   └── admin.service.ts       # Painel, aprovações, usuários, ranking, moderação
+│   └── utils/                     # Funções puras, sem banco, cada uma com seu .test.ts ao lado
+│       ├── atendimento.ts         # TRANSICOES_ATENDIMENTO, itens e totais da OS
+│       ├── datas.ts               # Fuso de Brasília e formato dd/mm/aaaa
+│       ├── documentos.ts          # CPF e CNPJ
+│       ├── enderecos.ts           # As 27 UFs
+│       └── csv.ts                 # Geração de CSV
+└── tests/                         # Testes de services e da API (Vitest + Supertest)
 ```
+
+### Onde colocar cada coisa
+
+- **Regra de negócio e SQL ficam em `services/`, nunca em `routes/`.** A rota só lê a requisição (`req.params`, `req.query`, `req.body`, `req.user`), chama uma função do service e responde.
+- **Erro de regra lança `AppError`.** No service, use `throw new AppError(422, 'mensagem')` em vez de responder com `res.status(...)`: o service não conhece `req` nem `res`. A rota fica envolvida por `capturarErros`, que leva o erro até o `tratarErros`.
+- **Funções puras, sem banco, vão para `utils/`**, com o teste `.test.ts` ao lado (ex.: `utils/datas.ts` e `utils/datas.test.ts`).
+- **Toda mudança de schema entra como nova migração em `config/database.ts`:** uma função `migrate...()` com nome único, conferida na tabela `migracoes`, executada em transação e chamada no fim do `initDatabase`, depois das existentes.
 
 ## Convenções
 

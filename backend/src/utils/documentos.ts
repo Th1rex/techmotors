@@ -1,3 +1,15 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Pasta utils/: funções utilitárias "puras". Elas só recebem valores e devolvem um resultado, sem acessar
+ * o banco nem a requisição HTTP. Por isso podem ser usadas por vários services e testadas sozinhas
+ * (cada uma tem um arquivo .test.ts ao lado).
+ * Validação, máscara e formatação de CPF (clientes) e CNPJ (oficinas).
+ * Os dois últimos números de um CPF ou CNPJ são "dígitos verificadores": eles são calculados a partir dos
+ * anteriores. Refazer a conta e comparar descobre erros de digitação e números inventados.
+ */
+
 /**
  * Remove todos os caracteres não numéricos de uma string, preservando apenas os dígitos de 0 a 9.
  *
@@ -5,6 +17,8 @@
  * @returns String contendo exclusivamente os dígitos numéricos.
  */
 function somenteDigitos(valor: string): string {
+  // Regex: \D significa "qualquer caractere que não é dígito" e o g (global) aplica em todas as ocorrências.
+  // Cada um deles é trocado por '' (nada), sobrando só os números.
   return valor.replace(/\D/g, '');
 }
 
@@ -18,6 +32,9 @@ function somenteDigitos(valor: string): string {
  * @returns `true` se o dígito verificador calculado coincidir com o dígito informado.
  */
 function documentoComDigitosVerificadoresValidos(base: string, digitos: string, pesos: number[]): boolean {
+  // [...base] separa o texto em caracteres. reduce percorre a lista acumulando um valor (total):
+  // cada dígito é multiplicado pelo peso da sua posição e somado. O 0 no fim é o valor inicial da soma.
+  // Módulo 11: o resto da divisão da soma por 11 define o dígito verificador.
   const soma = [...base].reduce(
     (total, caractere, indice) => total + Number(caractere) * pesos[indice % pesos.length],
     0
@@ -44,6 +61,7 @@ export function cpfValido(valor: string): boolean {
     cpf.slice(9, 10),
     [10, 9, 8, 7, 6, 5, 4, 3, 2]
   );
+  // Primeiro dígito verificador errado: nem precisa calcular o segundo.
   if (!primeiroDigito) return false;
 
   return documentoComDigitosVerificadoresValidos(cpf.slice(0, 10), cpf.slice(10), [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
@@ -57,6 +75,8 @@ export function cpfValido(valor: string): boolean {
  * @returns Valor inteiro correspondente ao caractere para ponderação no módulo 11.
  */
 function valorCaractereCnpj(caractere: string): number {
+  // charCodeAt devolve o código ASCII do caractere: '0' é 48 e 'A' é 65. Menos 48, os dígitos valem 0 a 9
+  // e as letras valem 17 em diante, como define a regra do CNPJ alfanumérico.
   return caractere.charCodeAt(0) - 48;
 }
 
@@ -72,6 +92,7 @@ function calcularDigitoCnpj(base: string): number {
   let soma = 0;
   for (let indice = base.length - 1; indice >= 0; indice--) {
     soma += valorCaractereCnpj(base[indice]) * peso;
+    // Os pesos vão de 2 a 9 e recomeçam em 2.
     peso = peso === 9 ? 2 : peso + 1;
   }
   const resto = soma % 11;
@@ -102,6 +123,8 @@ export function cnpjValido(valor: string): boolean {
  * @returns CPF formatado com pontos e hífen, limitado a 11 dígitos.
  */
 export function formatarCpf(valor: string): string {
+  // Máscara aplicada aos poucos, enquanto o usuário digita. No replace, cada (...) captura um trecho e $1, $2...
+  // recolocam esses trechos no texto novo, agora com pontos e hífen entre eles.
   const cpf = somenteDigitos(valor).slice(0, 11);
   return cpf
     .replace(/^(\d{3})(\d)/, '$1.$2')
@@ -148,6 +171,7 @@ export function normalizarCpf(valor: string): string {
 export function mascararCpf(valor: string): string {
   const cpf = somenteDigitos(valor);
   if (cpf.length !== 11) return '';
+  // slice(início, fim) recorta o texto: mostra só os dígitos do meio e esconde os outros com *.
   return `***.${cpf.slice(3, 6)}.${cpf.slice(6, 9)}-**`;
 }
 

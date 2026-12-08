@@ -1,3 +1,16 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de service: aqui ficam as regras de negócio e o SQL. As funções recebem dados simples (ids e
+ * objetos), nunca req ou res; por isso servem tanto para as rotas quanto para os testes automatizados.
+ * Quando uma regra é violada, a função lança um AppError e para ali mesmo.
+ * É o arquivo central do sistema: a agenda (grade de horários e calendário), o pedido do cliente e o
+ * fluxo de atendimento da oficina até a ordem de serviço (OS). Usado por routes/cliente.ts e routes/oficina.ts.
+ * Caminho de um agendamento: solicitado -> confirmado -> em_andamento -> concluido
+ * (ou recusado / cancelado no meio do caminho).
+ */
+
 import fs from 'fs';
 import path from 'path';
 
@@ -102,6 +115,7 @@ export interface DiaDoCalendario {
   motivo: string | null;
 }
 
+// Datas em JavaScript são contadas em milissegundos: 1 hora = 60 x 60 x 1000 = 3.600.000 ms.
 const UMA_HORA_MS = 3600000;
 /** Data no formato AAAA-MM-DD e mês no formato AAAA-MM, como chegam da tela de agendamento. */
 const FORMATO_DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -214,6 +228,9 @@ function formatarHora(instante: number): string {
  * @throws {Error} Caso ocorra falha nas consultas ao banco de dados SQLite.
  */
 function montarGradeDoDia(oficina_id: number, data: string, duracao: number = 60): GradeDoDia {
+  // Passo a passo: 1) expediente do dia da semana (sem expediente, a oficina está fechada);
+  // 2) bloqueios e agendamentos ativos do dia; 3) cada horário da grade vira bloqueado, ocupado ou livre.
+  // Horários que já passaram ficam de fora da lista.
   const regra = buscarExpediente(oficina_id, data);
   if (!regra) return { expediente: false, bloqueio_dia: null, horarios: [] };
 
@@ -275,6 +292,8 @@ export function consultarHorarios(oficinaId: number, data: unknown, duracao: num
     throw new AppError(400, 'Informe a data no formato AAAA-MM-DD.');
   }
   const grade = montarGradeDoDia(oficinaId, data, duracao);
+  // filter mantém só os horários livres e map transforma cada objeto apenas na hora ("09:00").
+  // { ...grade, slots } copia todos os campos da grade e acrescenta slots.
   const slots = grade.horarios.filter((h) => h.situacao === 'livre').map((h) => h.hora);
   return { ...grade, slots };
 }
@@ -307,8 +326,10 @@ export function montarCalendario(oficinaId: number, mes: unknown): { mes: string
   if (typeof mes !== 'string' || !FORMATO_MES.test(mes)) throw new AppError(400, 'Informe o mês no formato AAAA-MM.');
 
   const datas: string[] = [];
+  // Gera todas as datas do mês: começa no dia 01 e soma 1 dia enquanto a data ainda for do mesmo mês.
   for (let d = `${mes}-01`; d.startsWith(mes); d = somarDias(d, 1)) datas.push(d);
 
+  // Map dia_semana -> expediente: consulta o banco uma vez só, em vez de uma vez para cada dia do mês.
   const regras = new Map<number, RegraExpediente>();
   const disponibilidade = db
     .prepare('SELECT dia_semana, hora_inicio, hora_fim FROM disponibilidade WHERE oficina_id=? AND ativo=1')
@@ -362,6 +383,8 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
   if (!veiculo) throw new AppError(400, 'Veículo inválido: selecione um dos veículos cadastrados na sua conta.');
 
   // Soma duração e preço apenas dos serviços ativos vinculados à oficina e ao catálogo.
+  // Para uma lista de tamanho variável, gera um ? para cada id ("?,?,?") e usa em IN (...);
+  // assim a consulta continua protegida contra SQL Injection.
   const placeholders = servico_ids.map(() => '?').join(',');
   const totals = db
     .prepare(
@@ -378,6 +401,8 @@ export function agendar(clienteId: number, dados: DadosAgendamento): number | bi
     throw new AppError(400, 'Um ou mais serviços não estão disponíveis nesta oficina.');
   }
 
+  // || usa o valor da direita quando o da esquerda é vazio: sem duração somada, considera 60 minutos.
+  // datahora fica no formato gravado no banco: "AAAA-MM-DD HH:MM:00".
   const dur = totals?.total_dur || 60;
   const preco = totals?.total_preco || null;
   const datahora = `${data} ${hora}:00`;
@@ -462,6 +487,8 @@ export function cancelarPeloCliente(clienteId: number, agendamentoId: number, mo
        WHERE id=? AND cliente_id=? AND status IN('solicitado','confirmado')`
     )
     .run(motivo || 'Cancelado pelo cliente', agendamentoId, clienteId);
+  // O próprio UPDATE confere o dono e o status (WHERE ... AND status IN ...): se nada mudou, ou o
+  // agendamento não é deste cliente, ou o atendimento já começou.
   if (result.changes === 0) throw new AppError(400, 'Não pode ser cancelado');
   // Com status "cancelado" o horário volta a ficar livre: sai da grade de ocupados e do índice parcial.
 
@@ -595,6 +622,7 @@ export function listarSolicitacoes(oficinaId: number, status?: string) {
  * @throws {Error} Caso ocorra falha na consulta ao banco de dados.
  */
 export function montarQuadro(oficinaId: number) {
+  // Trecho de SQL reaproveitado nas duas consultas (ativos e concluídos); as subconsultas contam as fotos e os itens de cada cartão.
   const select = `SELECT a.*, u.nome AS cliente_nome, u.telefone AS cliente_tel,
         cs.nome AS servico, v.placa, v.marca, v.modelo, v.ano,
         (SELECT COUNT(*) FROM agendamento_fotos f WHERE f.agendamento_id=a.id) AS total_fotos,
@@ -613,6 +641,8 @@ export function montarQuadro(oficinaId: number) {
     )
     .all(oficinaId, LIMITE_CONCLUIDOS_QUADRO);
 
+  // Record<string, unknown[]>: objeto cujas chaves são textos (o status) e os valores são listas de cartões.
+  // O for logo abaixo coloca cada agendamento ativo na coluna do seu status.
   const colunas: Record<string, unknown[]> = {
     solicitado: [],
     confirmado: [],
@@ -643,6 +673,8 @@ export function montarQuadro(oficinaId: number) {
  */
 export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number, acao: unknown, motivo: unknown) {
   // TRANSICOES_ATENDIMENTO (utils/atendimento.ts) define de quais status cada ação pode partir.
+  // Máquina de estados: cada ação só vale a partir de certos status (TRANSICOES_ATENDIMENTO em utils/atendimento.ts).
+  // Ex.: só dá para "iniciar" um agendamento "confirmado"; fora disso a resposta é 409.
   const transicao = obterTransicaoAtendimento(acao);
   if (!transicao) throw new AppError(400, 'Ação inválida');
 
@@ -704,6 +736,7 @@ export function executarAcaoAtendimento(oficinaId: number, agendamentoId: number
     )
     .get(agendamentoId) as any;
   if (ag) {
+    // Tabela de mensagens: para cada ação, o tipo, o título e o texto da notificação enviada ao cliente.
     const notifMap: any = {
       confirmar: {
         tipo: 'confirmado',
@@ -783,6 +816,7 @@ function carregarRegistroAtendimento(agendamentoId: number) {
   const fotos = db
     .prepare('SELECT id, url, criado_em FROM agendamento_fotos WHERE agendamento_id=? ORDER BY id')
     .all(agendamentoId);
+  // Para cada item, copia os campos e acrescenta valor_total (quantidade x valor unitário).
   const itens = (
     db.prepare('SELECT * FROM agendamento_itens WHERE agendamento_id=? ORDER BY id').all(agendamentoId) as any[]
   ).map((item) => ({ ...item, valor_total: valorTotalItem(item) }));
@@ -803,6 +837,8 @@ function buscarAtendimentoEditavel(oficinaId: number, agendamentoId: number): { 
     .prepare('SELECT id, status FROM agendamentos WHERE id=? AND oficina_id=?')
     .get(agendamentoId, oficinaId) as { id: number; status: string } | undefined;
   if (!atendimento) throw new AppError(404, 'Agendamento não encontrado');
+  // Regra: fotos, itens e textos só mudam com o veículo na oficina (em andamento). Antes disso a OS ainda
+  // não existe; depois da conclusão, a OS fica fechada.
   if (atendimento.status !== 'em_andamento') {
     throw new AppError(409, 'O registro só pode ser alterado enquanto o atendimento está em andamento.');
   }
@@ -817,6 +853,7 @@ function buscarAtendimentoEditavel(oficinaId: number, agendamentoId: number): { 
  * @returns Não retorna valor.
  */
 function removerArquivoFotoAtendimento(urlOuNome: string) {
+  // path.basename pega só o nome do arquivo (descarta pastas como ../): só é possível apagar dentro da pasta de fotos.
   const arquivo = path.join(PASTA_FOTOS_ATENDIMENTO, path.basename(urlOuNome));
   if (fs.existsSync(arquivo)) fs.unlinkSync(arquivo);
 }
@@ -900,6 +937,7 @@ export function registrarFoto(oficinaId: number, agendamentoId: number, arquivo:
       .run(atendimento.id, url);
     return { id: Number(result.lastInsertRowid), url };
   } catch (err) {
+    // O Multer já gravou o arquivo; se o registro no banco falhar, o arquivo é apagado e o erro segue adiante (throw err).
     removerArquivoFotoAtendimento(arquivo);
     throw err;
   }

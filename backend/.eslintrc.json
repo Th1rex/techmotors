@@ -1,6 +1,13 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * JSON de configuração do ESLint (este formato aceita comentários). O ESLint lê o código sem executá-lo
+ * e aponta erros prováveis e desvios do padrão do projeto; isso se chama análise estática.
+ */
+
 {
   // Análise estática do back-end (npm run lint); o pre-commit (lefthook) também executa estas regras.
   "root": true,
+  // parser: o ESLint entende JavaScript; este parser ensina a ele a sintaxe do TypeScript.
   "parser": "@typescript-eslint/parser",
   "parserOptions": {
     "ecmaVersion": 2022,
@@ -8,17 +15,20 @@
     "project": "./tsconfig.json"
   },
   "plugins": ["@typescript-eslint", "import"],
+  // extends: conjuntos de regras prontos. O "prettier", por último, desliga as regras de formatação, que ficam com o Prettier.
   "extends": [
     "eslint:recommended",
     "plugin:@typescript-eslint/recommended",
     "plugin:import/typescript",
     "prettier"
   ],
+  // rules: ajustes do projeto. "warn" só avisa; "error" faz o lint falhar (e barra o commit).
   "rules": {
     "@typescript-eslint/no-unused-vars": ["warn", { "argsIgnorePattern": "^_" }],
     "@typescript-eslint/no-explicit-any": "off",
     "import/no-unresolved": "error",
     "import/no-cycle": "warn",
+    // import/order: imports agrupados (Node, bibliotecas, arquivos do projeto) com uma linha em branco entre os grupos.
     "import/order": ["warn", {
       "groups": ["builtin", "external", "internal", "parent", "sibling"],
       "newlines-between": "always"
@@ -30,5 +40,6 @@
       "typescript": {}
     }
   },
+  // Pastas que não são analisadas: código gerado e dependências.
   "ignorePatterns": ["dist/", "node_modules/"]
 }

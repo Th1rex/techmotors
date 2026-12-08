@@ -1,3 +1,12 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de migração: cria um banco no formato antigo, deixa o database.ts atualizá-lo ao iniciar
+ * e confere se a estrutura mudou sem perder nenhum dado.
+ */
+
 /**
  * Migração horario_unico_so_ativos: troca a UNIQUE(oficina_id, data_hora) da tabela pelo índice único
  * parcial, preserva dados, tabelas filhas e a sequência de ids, libera o horário cancelado e continua
@@ -8,6 +17,9 @@ import os from 'os';
 import path from 'path';
 import { DatabaseSync } from 'node:sqlite';
 
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 // Banco temporário no esquema anterior à migração "horario_unico_so_ativos" (o que está em
@@ -17,6 +29,7 @@ const dbPath = path.join(pastaTeste, 'techmotors.db');
 
 let db: any;
 
+// Cria as tabelas no formato anterior à migração, usando o SQLite direto (DatabaseSync), e insere registros.
 function criarBancoAnterior() {
   const anterior = new DatabaseSync(dbPath);
   anterior.exec(`
@@ -111,6 +124,7 @@ function inserirAgendamento(status: string, dataHora = '2026-12-01 10:00:00') {
     .run(dataHora, status);
 }
 
+// beforeAll roda uma vez, antes de todos os testes: cria o banco antigo e chama initDatabase, que aplica a migração.
 beforeAll(async () => {
   criarBancoAnterior();
   process.env.DB_PATH = dbPath;
@@ -119,6 +133,7 @@ beforeAll(async () => {
   db = database.default;
 });
 
+// afterAll roda uma vez, depois de todos os testes: apaga a pasta temporária.
 afterAll(() => {
   try {
     fs.rmSync(pastaTeste, { recursive: true, force: true });
@@ -129,6 +144,7 @@ afterAll(() => {
 
 describe('migração horario_unico_so_ativos', () => {
   it('troca a UNIQUE da tabela pelo índice parcial e mantém o índice da OS', () => {
+    // sqlite_master é a tabela interna do SQLite que guarda o comando CREATE de cada tabela e índice.
     const tabela = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='agendamentos'").get().sql;
     expect(tabela).not.toMatch(/UNIQUE\s*\(\s*oficina_id\s*,\s*data_hora\s*\)/i);
 
@@ -165,6 +181,7 @@ describe('migração horario_unico_so_ativos', () => {
   it('libera o horário cancelado e continua barrando dois agendamentos ativos', () => {
     const novo = inserirAgendamento('solicitado');
     expect(Number(novo.lastInsertRowid)).toBe(26);
+    // expect(() => ...).toThrow(padrão): a função precisa lançar um erro com a mensagem indicada.
     expect(() => inserirAgendamento('confirmado')).toThrow(
       /UNIQUE constraint failed: agendamentos.oficina_id, agendamentos.data_hora/
     );

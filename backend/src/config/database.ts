@@ -1,3 +1,13 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: TypeScript (.ts), que é JavaScript com tipos (cada variável e parâmetro diz o que guarda).
+ * O compilador tsc confere esses tipos e gera o JavaScript que o Node.js executa, na pasta dist/.
+ * Camada de banco de dados. O SQLite guarda todas as tabelas num único arquivo (.db). Este arquivo abre
+ * esse banco, cria as tabelas na primeira execução, insere dados de demonstração (seed) e aplica as
+ * migrações. SQL é a linguagem usada para conversar com o banco: SELECT lê, INSERT cria, UPDATE altera
+ * e DELETE apaga registros.
+ */
+
 import fs from 'fs';
 import path from 'path';
 import { DatabaseSync, StatementSync } from 'node:sqlite';
@@ -7,6 +17,8 @@ import bcrypt from 'bcryptjs';
 
 // Silencia apenas o aviso "SQLite is an experimental feature" do node:sqlite,
 // preservando os demais warnings do processo.
+// process.emitWarning é a função que imprime os avisos do Node. Ela é trocada por uma versão que ignora
+// só o aviso de "recurso experimental" do SQLite e repassa todos os outros.
 const originalEmitWarning = process.emitWarning.bind(process);
 process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
   const message = typeof warning === 'string' ? warning : warning?.message;
@@ -26,6 +38,10 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
+// O Node tem SQLite embutido (node:sqlite), mas o projeto usa o estilo da biblioteca better-sqlite3:
+// db.prepare(sql) e depois .get() (uma linha), .all() (todas as linhas) ou .run() (INSERT, UPDATE, DELETE).
+// As duas classes abaixo traduzem uma forma na outra. Os ? dentro do SQL recebem os valores separadamente,
+// o que impede SQL Injection: o que o usuário digitou nunca é colado dentro do texto do comando.
 // ─── ADAPTADOR node:sqlite → API estilo better-sqlite3 ──────────────
 // Mantém a interface usada pelas rotas (prepare/get/all/run, pragma,
 // transaction, lastInsertRowid) sem exigir módulo nativo.
@@ -154,6 +170,8 @@ class DatabaseAdapter {
   transaction<T extends (...args: unknown[]) => unknown>(fn: T): T {
     const raw = this.raw;
     const wrapped = (...args: unknown[]): unknown => {
+      // Transação: BEGIN abre; se tudo der certo, COMMIT grava tudo de uma vez; se algo falhar, ROLLBACK desfaz
+      // o que foi feito desde o BEGIN. Ou grava tudo, ou não grava nada.
       raw.exec('BEGIN');
       try {
         const result = fn(...args);
@@ -174,6 +192,8 @@ class DatabaseAdapter {
 const db = new DatabaseAdapter(DB_PATH);
 
 // Configurações de performance
+// PRAGMA ajusta o comportamento do SQLite. WAL permite ler enquanto se grava. foreign_keys = ON faz o banco
+// recusar referências a registros inexistentes (no SQLite isso vem desligado por padrão).
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
@@ -190,6 +210,13 @@ db.pragma('foreign_keys = ON');
  * @throws {Error} Caso ocorra falha na criação das tabelas, no seed inicial ou nas migrações de schema.
  */
 export function initDatabase() {
+  // Como ler o SQL abaixo:
+  // - CREATE TABLE IF NOT EXISTS: cria a tabela só se ela ainda não existir (seguro rodar a cada inicialização).
+  // - INTEGER PRIMARY KEY AUTOINCREMENT: identificador numérico gerado pelo próprio banco.
+  // - NOT NULL: campo obrigatório. UNIQUE: valor não pode se repetir. DEFAULT: valor usado quando nada é informado.
+  // - CHECK(campo IN (...)): só aceita os valores da lista.
+  // - FOREIGN KEY ... REFERENCES: o valor precisa existir na outra tabela; ON DELETE CASCADE apaga junto os dependentes.
+  // - clientes e oficinas usam usuario_id como chave: cada uma completa um registro de usuarios (relação 1 para 1).
   // Criar tabelas
   db.exec(`
     CREATE TABLE IF NOT EXISTS usuarios (
@@ -354,6 +381,7 @@ export function initDatabase() {
   `);
 
   // Seed data se o banco estiver vazio
+  // get() devolve a primeira linha do resultado. "as any" pede ao TypeScript que não confira o tipo dessa linha.
   const count = db.prepare('SELECT COUNT(*) as c FROM usuarios').get() as any;
   if (count.c === 0) {
     seedDatabase();
@@ -376,6 +404,7 @@ export function initDatabase() {
  * @returns String SQL contendo a instrução `CREATE TABLE IF NOT EXISTS` completa com campos de OS e atendimento.
  */
 function sqlTabelaAgendamentos(nomeTabela: string): string {
+  // Template string (texto entre crases): aceita ${...} para inserir valores; aqui, o nome da tabela.
   return `
     CREATE TABLE IF NOT EXISTS ${nomeTabela} (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -450,6 +479,9 @@ function recriarTabelaAgendamentos(colunas: string, migrationName: string) {
  * @throws {Error} Caso ocorra falha ao recriar a tabela `agendamentos` ou criar o índice único de OS.
  */
 function migrateAppointmentWorkflow() {
+  // Padrão de toda migração: 1) procura o nome dela na tabela migracoes; 2) se não achar, aplica a mudança
+  // dentro de uma transação e grava o nome; 3) nas próximas inicializações ela é pulada.
+  // Assim um banco antigo é atualizado sem perder os dados que já tem.
   const migrationName = 'fluxo_atendimento_os';
   if (!db.prepare('SELECT nome FROM migracoes WHERE nome=?').get(migrationName)) {
     const current = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='agendamentos'").get() as {
@@ -580,6 +612,9 @@ function migrateServicesToWorkshops() {
  * @throws {Error} Caso ocorra falha de inserção dentro da transação de seed.
  */
 function seedDatabase() {
+  // Senhas nunca são gravadas como texto: o bcrypt gera um hash (resumo que não pode ser desfeito).
+  // No login, a senha digitada passa pelo mesmo cálculo e os resultados são comparados.
+  // O 10 é o custo: quanto maior, mais lento fica para um invasor testar senhas em massa.
   const hash = bcrypt.hashSync('Senha@123', 10);
 
   const insertUser = db.prepare(
@@ -608,6 +643,8 @@ function seedDatabase() {
 
   const transaction = db.transaction(() => {
     // Admin
+    // Os ids são gerados em ordem (1, 2, 3...); por isso os inserts seguintes usam números fixos:
+    // 1 é o admin, 2 a 4 são os clientes e 5 a 9 são as oficinas.
     insertUser.run('Administrador TechMotors', 'admin@techmotors.com', hash, '(61) 99999-0000', 'admin', 'ativo');
     // Clientes
     insertUser.run('João Silva', 'joao@email.com', hash, '(61) 98888-1111', 'cliente', 'ativo');
@@ -784,4 +821,5 @@ function seedDatabase() {
   console.log('📦 Banco de dados criado com dados de teste!');
 }
 
+// Exporta a conexão única: todos os services fazem import db from '../config/database'.
 export default db;

@@ -1,3 +1,12 @@
+/*
+ * O QUE É ESTE ARQUIVO
+ * Tipo de arquivo: teste automatizado (.test.ts), escrito em TypeScript e executado pelo Vitest (npm test).
+ * Um teste chama o código com valores conhecidos e confere se o resultado é o esperado. Se uma mudança
+ * quebrar alguma regra, o teste falha e avisa antes de o problema chegar ao usuário.
+ * Este é um teste de integração: usa um banco SQLite de verdade, criado numa pasta temporária com os dados
+ * de demonstração (seed), e chama as funções do service diretamente, sem passar pelo HTTP.
+ */
+
 /**
  * agendamento.service: agendar em horário livre (com aviso à oficina e data em dd/mm/aaaa) e as recusas no
  * servidor (cliente sem veículo, dados incompletos, veículo de outro cliente, 422 fora da disponibilidade ou
@@ -10,9 +19,13 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
+// Funções do Vitest: describe agrupa testes de um mesmo assunto; it é um teste (o texto diz o comportamento
+// esperado); expect(valor) confere o resultado: toBe compara valores simples, toEqual compara o conteúdo
+// de objetos e listas, toContain procura um item numa lista ou trecho num texto.
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // Banco temporário com o seed padrão: o teste nunca toca no banco local.
+// mkdtempSync cria uma pasta temporária com nome único (os.tmpdir() é a pasta de temporários do sistema).
 const pastaTeste = fs.mkdtempSync(path.join(os.tmpdir(), 'techmotors-agendamento-'));
 
 const OFICINA = 5; // JM Auto Centro (seed)
@@ -20,6 +33,7 @@ const CLIENTE = 2; // João Silva, dono dos veículos 1 e 2
 const VEICULO = 1;
 
 let db: any;
+// typeof import(...) só descreve o tipo do módulo para o TypeScript; o módulo de verdade é carregado no beforeAll.
 let agendamentoService: typeof import('../src/services/agendamento.service');
 let AppError: typeof import('../src/errors/AppError').AppError;
 let servicoId: number; // serviço de 40 minutos da oficina
@@ -46,6 +60,7 @@ function bloquear(inicio: string, fim: string, motivo: string | null) {
   );
 }
 
+// Auxiliar: executa a função e devolve o erro que ela lançar. Se nenhum erro acontecer, o próprio teste falha.
 function erroDe(fn: () => unknown): any {
   try {
     fn();
@@ -70,6 +85,9 @@ function dadosAgendamento(data: string, hora: string, extras: Record<string, unk
   return { oficina_id: OFICINA, servico_ids: [servicoId], data, hora, veiculo_id: VEICULO, ...extras };
 }
 
+// beforeAll roda uma vez, antes de todos os testes do arquivo. Primeiro aponta DB_PATH para o banco temporário
+// e só depois carrega o database com await import(...). Um import no topo do arquivo abriria o banco antes,
+// no caminho padrão (o banco local).
 beforeAll(async () => {
   process.env.DB_PATH = path.join(pastaTeste, 'techmotors.db');
   const database = await import('../src/config/database');

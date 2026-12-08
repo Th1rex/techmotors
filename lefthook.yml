@@ -1,15 +1,26 @@
+# O QUE É ESTE ARQUIVO
+# Arquivo YAML (.yml): formato de configuração em que cada linha é "chave: valor" e a indentação
+# (os espaços à esquerda) mostra o que está dentro de quê.
+# O Lefthook instala um "gancho" (hook) no Git: antes de cada commit ele roda os comandos abaixo.
+# Se algum falhar, o commit é bloqueado até o problema ser corrigido.
+
 # Lefthook — hooks de qualidade pré-commit
 # Documentação: https://github.com/evilmartians/lefthook
 
 pre-commit:
+  # Os três comandos rodam ao mesmo tempo, para o commit esperar menos.
   parallel: true
   commands:
+    # ESLint: procura erros prováveis e más práticas no TypeScript do back-end.
+    # glob: o comando só roda se o commit tiver algum arquivo que combine com este padrão.
     lint:
       glob: "backend/src/**/*.ts"
       run: npm run lint --prefix backend
+    # Prettier: confere se o código está no padrão de formatação do projeto (não altera nada).
     format-check:
       glob: "backend/src/**/*.ts"
       run: npm run format:check --prefix backend
+    # Compila o TypeScript (tsc): se algum tipo estiver errado, a compilação falha e o commit é barrado.
     typecheck:
       glob: "backend/src/**/*.ts"
       run: npm run build --prefix backend
